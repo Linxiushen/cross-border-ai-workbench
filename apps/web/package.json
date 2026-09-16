@@ -21,7 +21,7 @@
     "docx": "9.0.3",
     "file-saver": "2.0.5",
     "html2pdf.js": "0.14.0",
-    "lucide-react": "^0.453.0",
+    "lucide-react": "^1.45.0",
     "next": "15.5.25",
     "next-intl": "^4.12.0",
     "react": "19.3.0",
