@@ -17,10 +17,10 @@ jobs:
   typecheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
         with: { version: "${{ env.PNPM_VERSION }}" }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "${{ env.NODE_VERSION }}"
           cache: pnpm
@@ -69,10 +69,10 @@ jobs:
       S3_ACCESS_KEY: ci
       S3_SECRET_KEY: ci_pwd
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
         with: { version: "${{ env.PNPM_VERSION }}" }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "${{ env.NODE_VERSION }}"
           cache: pnpm
@@ -114,10 +114,10 @@ jobs:
       NEXT_PUBLIC_API_URL: http://localhost:3001
       ADMIN_EMAILS: admin@neptune.local
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
         with: { version: "${{ env.PNPM_VERSION }}" }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "${{ env.NODE_VERSION }}"
           cache: pnpm
@@ -178,7 +178,7 @@ jobs:
 
       - name: Run Playwright
         run: pnpm --filter @linkfox/e2e test
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-report
