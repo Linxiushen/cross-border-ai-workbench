@@ -55,7 +55,7 @@
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.1",
     "graphql": "^16.14.0",
-    "graphql-scalars": "^1.25.0",
+    "graphql-scalars": "^2.0.0",
     "helmet": "^8.2.0",
     "mammoth": "^1.8.0",
     "nestjs-pino": "^4.6.1",
