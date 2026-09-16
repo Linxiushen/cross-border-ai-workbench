@@ -27,7 +27,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Block critical production advisories
         run: pnpm audit --prod --audit-level critical
-      - run: pnpm --filter @linkfox/api prisma generate
+      - run: pnpm --filter @linkfox/api prisma:generate
       - name: TypeScript check (api)
         run: pnpm --filter @linkfox/api exec tsc --noEmit
       - name: TypeScript check (web)
@@ -78,7 +78,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @linkfox/api prisma:generate
-      - run: pnpm --filter @linkfox/api prisma migrate deploy
+      - run: pnpm --filter @linkfox/api exec prisma migrate deploy
       - name: Check migration/schema drift
         run: pnpm --filter @linkfox/api exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
       - run: pnpm --filter @linkfox/api test
@@ -123,7 +123,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @linkfox/api prisma:generate
-      - run: pnpm --filter @linkfox/api prisma migrate deploy
+      - run: pnpm --filter @linkfox/api exec prisma migrate deploy
       - run: pnpm --filter @linkfox/api prisma:seed
       - name: Start object storage and create test bucket
         run: |
@@ -160,7 +160,7 @@ jobs:
           RATE_LIMIT_MAX: "1000"
         run: pnpm --filter @linkfox/api start &
       - name: Start Web
-        run: pnpm --filter @linkfox/web start -p 3000 &
+        run: pnpm --filter @linkfox/web start &
       - name: Wait for services
         run: |
           for i in {1..30}; do
