@@ -1,0 +1,3925 @@
+generator client {
+  provider      = "prisma-client-js"
+  // native = 本地开发引擎；linux-musl-openssl-3.0.x = Docker(alpine+openssl3)运行时引擎
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TenantPlan {
+  free
+  basic
+  pro
+  team_std
+  team_high
+  team_flag
+  enterprise
+}
+
+enum UserStatus {
+  active
+  disabled
+  pending
+}
+
+enum MembershipRole {
+  owner
+  admin
+  operator
+  viewer
+}
+
+enum SellerPlatform {
+  amazon
+  tiktok
+  shopify
+  temu
+  walmart
+  shopee
+  lazada
+}
+
+enum SubscriptionStatus {
+  trialing
+  active
+  past_due
+  canceled
+}
+
+enum CreditReason {
+  gift
+  purchase
+  subscription
+  consume
+  refund
+  adjustment
+}
+
+enum CreditHoldStatus {
+  held
+  committed
+  reverted
+  expired
+}
+
+enum AssetKind {
+  upload
+  generated
+  template
+}
+
+enum ModerationStatus {
+  pending
+  passed
+  flagged
+  blocked
+}
+
+enum JobStatus {
+  queued
+  running
+  done
+  failed
+  canceled
+}
+
+enum ListingStatus {
+  draft
+  reviewing
+  live
+  suppressed
+}
+
+model Tenant {
+  id        String     @id @default(uuid()) @db.Uuid
+  name      String
+  plan      TenantPlan @default(free)
+  seats     Int        @default(1)
+  region    String     @default("cn")
+  createdAt DateTime   @default(now()) @map("created_at")
+  updatedAt DateTime   @updatedAt @map("updated_at")
+
+  users                     User[]
+  memberships               Membership[]
+  sellerAccounts            SellerAccount[]
+  subscriptions             Subscription[]
+  creditLedger              CreditLedgerEntry[]
+  creditHolds               CreditHold[]
+  assets                    Asset[]
+  imageJobs                 ImageJob[]
+  conversations             Conversation[]
+  listings                  Listing[]
+  watchlistItems            WatchlistItem[]
+  scheduledJobs             ScheduledJob[]
+  KeywordTerm               KeywordTerm[]
+  KeywordCluster            KeywordCluster[]
+  KeywordTracker            KeywordTracker[]
+  Review                    Review[]
+  ReviewTheme               ReviewTheme[]
+  ReviewThemeReport         ReviewThemeReport[]
+  PpcGoal                   PpcGoal[]
+  PpcDecision               PpcDecision[]
+  OpportunityScan           OpportunityScan[]
+  AsinSnapshot              AsinSnapshot[]
+  OpportunityNiche          OpportunityNiche[]
+  OpportunityBrief          OpportunityBrief[]
+  opportunityWatchlistItems OpportunityWatchlistItem[]
+  nicheScoreSnapshots       NicheScoreSnapshot[]
+  nicheCompareSessions      NicheCompareSession[]
+  SkuCostProfile            SkuCostProfile[]
+  SkuProfitSnapshot         SkuProfitSnapshot[]
+  ProfitAnomaly             ProfitAnomaly[]
+  ListingDraft              ListingDraft[]
+  ListingAuditReport        ListingAuditReport[]
+  IdempotencyKey            IdempotencyKey[]
+
+  @@map("tenants")
+}
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  tenantId     String     @map("tenant_id") @db.Uuid
+  email        String     @unique
+  phone        String?
+  passwordHash String?    @map("password_hash")
+  displayName  String?    @map("display_name")
+  avatarUrl    String?    @map("avatar_url")
+  locale       String     @default("zh-CN")
+  timezone     String     @default("Asia/Shanghai")
+  status       UserStatus @default(active)
+  lastLoginAt  DateTime?  @map("last_login_at")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  tenant               Tenant                @relation(fields: [tenantId], references: [id])
+  memberships          Membership[]
+  assets               Asset[]
+  imageJobs            ImageJob[]
+  conversations        Conversation[]
+  watchlistItems       WatchlistItem[]
+  scheduledJobs        ScheduledJob[]
+  ledgerEntries        CreditLedgerEntry[]
+  personalAccessTokens PersonalAccessToken[]
+
+  @@index([tenantId])
+  @@map("users")
+}
+
+model Membership {
+  id       String         @id @default(uuid()) @db.Uuid
+  tenantId String         @map("tenant_id") @db.Uuid
+  userId   String         @map("user_id") @db.Uuid
+  role     MembershipRole
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@unique([tenantId, userId])
+  @@map("memberships")
+}
+
+model SellerAccount {
+  id                   String         @id @default(uuid()) @db.Uuid
+  tenantId             String         @map("tenant_id") @db.Uuid
+  platform             SellerPlatform
+  marketplaceId        String?        @map("marketplace_id")
+  accountName          String?        @map("account_name")
+  credentialsEncrypted Bytes?         @map("credentials_encrypted")
+  status               String         @default("active")
+  lastSyncAt           DateTime?      @map("last_sync_at")
+  createdAt            DateTime       @default(now()) @map("created_at")
+  updatedAt            DateTime       @updatedAt @map("updated_at")
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id])
+  listings Listing[]
+
+  @@index([tenantId, platform])
+  @@map("seller_accounts")
+}
+
+model Subscription {
+  id                   String             @id @default(uuid()) @db.Uuid
+  tenantId             String             @map("tenant_id") @db.Uuid
+  plan                 TenantPlan
+  status               SubscriptionStatus
+  periodStart          DateTime           @map("period_start")
+  periodEnd            DateTime           @map("period_end")
+  stripeSubscriptionId String?            @map("stripe_subscription_id")
+  wechatOrderId        String?            @map("wechat_order_id")
+  autoRenew            Boolean            @default(true) @map("auto_renew")
+  createdAt            DateTime           @default(now()) @map("created_at")
+  updatedAt            DateTime           @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
+  @@map("subscriptions")
+}
+
+model CreditLedgerEntry {
+  id           BigInt       @id @default(autoincrement())
+  tenantId     String       @map("tenant_id") @db.Uuid
+  userId       String?      @map("user_id") @db.Uuid
+  delta        Int
+  balanceAfter Int          @map("balance_after")
+  reason       CreditReason
+  refType      String?      @map("ref_type")
+  refId        String?      @map("ref_id") @db.Uuid
+  metadata     Json?
+  createdAt    DateTime     @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  user   User?  @relation(fields: [userId], references: [id])
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("credit_ledger")
+}
+
+model CreditHold {
+  id        String           @id @default(uuid()) @db.Uuid
+  tenantId  String           @map("tenant_id") @db.Uuid
+  amount    Int
+  refType   String           @map("ref_type")
+  refId     String           @map("ref_id") @db.Uuid
+  status    CreditHoldStatus
+  expiresAt DateTime         @map("expires_at")
+  createdAt DateTime         @default(now()) @map("created_at")
+  updatedAt DateTime         @updatedAt @map("updated_at")
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id])
+  imageJobs ImageJob[]
+
+  @@index([tenantId, status])
+  @@index([expiresAt, status])
+  @@map("credit_holds")
+}
+
+model PricingRule {
+  featureCode   String   @id @map("feature_code")
+  unitCost      Int      @map("unit_cost")
+  unit          String
+  effectiveFrom DateTime @default(now()) @map("effective_from")
+  description   String?
+
+  @@map("pricing_rules")
+}
+
+model Asset {
+  id               String           @id @default(uuid()) @db.Uuid
+  tenantId         String           @map("tenant_id") @db.Uuid
+  userId           String?          @map("user_id") @db.Uuid
+  kind             AssetKind
+  mimeType         String           @map("mime_type")
+  sizeBytes        BigInt?          @map("size_bytes")
+  width            Int?
+  height           Int?
+  durationMs       Int?             @map("duration_ms")
+  storageUrl       String           @map("storage_url")
+  cdnUrl           String?          @map("cdn_url")
+  sourceJobId      String?          @map("source_job_id") @db.Uuid
+  parentAssetId    String?          @map("parent_asset_id") @db.Uuid
+  tags             String[]
+  metadata         Json?
+  isWatermarked    Boolean          @default(false) @map("is_watermarked")
+  moderationStatus ModerationStatus @default(pending) @map("moderation_status")
+  createdAt        DateTime         @default(now()) @map("created_at")
+
+  tenant      Tenant  @relation(fields: [tenantId], references: [id])
+  user        User?   @relation(fields: [userId], references: [id])
+  parentAsset Asset?  @relation("AssetDerivation", fields: [parentAssetId], references: [id])
+  derivedFrom Asset[] @relation("AssetDerivation")
+
+  @@index([tenantId, kind])
+  @@index([tags])
+  @@map("assets")
+}
+
+model Template {
+  id             String     @id @default(uuid()) @db.Uuid
+  category       String
+  name           String
+  previewUrl     String?    @map("preview_url")
+  promptTemplate String?    @map("prompt_template")
+  requiredInputs Json?      @map("required_inputs")
+  tierRequired   TenantPlan @default(free) @map("tier_required")
+  createdAt      DateTime   @default(now()) @map("created_at")
+
+  imageJobs ImageJob[]
+
+  @@index([category])
+  @@map("templates")
+}
+
+model ImageJob {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  featureCode    String    @map("feature_code")
+  templateId     String?   @map("template_id") @db.Uuid
+  inputs         Json
+  priority       Int       @default(50)
+  status         JobStatus @default(queued)
+  workerId       String?   @map("worker_id")
+  outputAssetIds String[]  @map("output_asset_ids") @db.Uuid
+  creditHoldId   String?   @map("credit_hold_id") @db.Uuid
+  errorCode      String?   @map("error_code")
+  errorMsg       String?   @map("error_msg")
+  queuedAt       DateTime  @default(now()) @map("queued_at")
+  startedAt      DateTime? @map("started_at")
+  finishedAt     DateTime? @map("finished_at")
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id])
+  user       User        @relation(fields: [userId], references: [id])
+  template   Template?   @relation(fields: [templateId], references: [id])
+  creditHold CreditHold? @relation(fields: [creditHoldId], references: [id])
+
+  @@index([status, priority(sort: Desc), queuedAt])
+  @@index([tenantId, queuedAt(sort: Desc)])
+  @@map("image_jobs")
+}
+
+model Conversation {
+  id                   String    @id @default(uuid()) @db.Uuid
+  tenantId             String    @map("tenant_id") @db.Uuid
+  userId               String    @map("user_id") @db.Uuid
+  title                String?
+  pinned               Boolean   @default(false)
+  archived             Boolean   @default(false)
+  createdAt            DateTime  @default(now()) @map("created_at")
+  lastMessageAt        DateTime? @map("last_message_at")
+  // Fork support: 该对话是从哪个 (conversationId, messageId) fork 来的
+  parentConversationId String?   @map("parent_conversation_id") @db.Uuid
+  forkedAtMessageId    String?   @map("forked_at_message_id") @db.Uuid
+  // Working memory scratchpad —— Array<{ts, note, tags?}>，每 5 秒 debounce 落库
+  // server restart 不丢；GC 只清内存映射，DB 行保留
+  workingMemory        Json      @default("[]") @map("working_memory")
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id])
+  user     User      @relation(fields: [userId], references: [id])
+  messages Message[]
+
+  @@index([tenantId, userId, lastMessageAt(sort: Desc)])
+  @@index([parentConversationId])
+  @@map("conversations")
+}
+
+model Message {
+  id             String   @id @default(uuid()) @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  role           String
+  content        Json
+  tokensIn       Int?     @map("tokens_in")
+  tokensOut      Int?     @map("tokens_out")
+  model          String?
+  costCredits    Int?     @map("cost_credits")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id])
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+model ScheduledJob {
+  id        String    @id @default(uuid()) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  name      String
+  cronExpr  String    @map("cron_expr")
+  prompt    String
+  enabled   Boolean   @default(true)
+  lastRunAt DateTime? @map("last_run_at")
+  nextRunAt DateTime? @map("next_run_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@index([enabled, nextRunAt])
+  @@map("scheduled_jobs")
+}
+
+model Listing {
+  id               String        @id @default(uuid()) @db.Uuid
+  tenantId         String        @map("tenant_id") @db.Uuid
+  sellerAccountId  String?       @map("seller_account_id") @db.Uuid
+  sku              String?
+  asin             String?
+  marketplace      String
+  category         String?
+  status           ListingStatus @default(draft)
+  currentVersionId String?       @map("current_version_id") @db.Uuid
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+
+  tenant        Tenant           @relation(fields: [tenantId], references: [id])
+  sellerAccount SellerAccount?   @relation(fields: [sellerAccountId], references: [id])
+  versions      ListingVersion[]
+
+  @@index([tenantId])
+  @@map("listings")
+}
+
+model ListingVersion {
+  id               String   @id @default(uuid()) @db.Uuid
+  listingId        String   @map("listing_id") @db.Uuid
+  versionNo        Int      @map("version_no")
+  title            String?
+  bullets          String[]
+  description      String?  @db.Text
+  searchTerms      String?  @map("search_terms")
+  brand            String?
+  attributes       Json?
+  images           String[] @db.Uuid
+  generatedBy      String?  @map("generated_by")
+  generationPrompt String?  @map("generation_prompt") @db.Text
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  listing Listing @relation(fields: [listingId], references: [id])
+
+  @@unique([listingId, versionNo])
+  @@map("listing_versions")
+}
+
+model WatchlistItem {
+  id       String   @id @default(uuid()) @db.Uuid
+  tenantId String   @map("tenant_id") @db.Uuid
+  userId   String   @map("user_id") @db.Uuid
+  asin     String?
+  keyword  String?
+  note     String?
+  tags     String[]
+  addedAt  DateTime @default(now()) @map("added_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@index([tenantId, userId])
+  @@map("watchlist_items")
+}
+
+enum MemoryCategory {
+  preference
+  brand
+  market
+  product
+  template
+  fact
+  other
+}
+
+model UserMemory {
+  id        String         @id @default(uuid()) @db.Uuid
+  tenantId  String         @map("tenant_id") @db.Uuid
+  userId    String?        @map("user_id") @db.Uuid
+  category  MemoryCategory @default(other)
+  key       String
+  value     String         @db.Text
+  // 256 维 embedding (bge-small / openai-text-embedding-3-small 截断)
+  // 生产切 pgvector 时改成 `embedding Unsupported("vector(256)")`
+  embedding Float[]        @default([])
+  metadata  Json?
+  createdAt DateTime       @default(now()) @map("created_at")
+  updatedAt DateTime       @updatedAt @map("updated_at")
+
+  @@unique([tenantId, userId, key])
+  @@index([tenantId, category])
+  @@map("user_memories")
+}
+
+model AuditLog {
+  id         BigInt   @id @default(autoincrement())
+  tenantId   String?  @map("tenant_id") @db.Uuid
+  userId     String?  @map("user_id") @db.Uuid
+  action     String
+  resource   String?
+  resourceId String?  @map("resource_id")
+  status     Int
+  ip         String?
+  userAgent  String?  @map("user_agent")
+  traceId    String?  @map("trace_id")
+  metadata   Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([action, createdAt(sort: Desc)])
+  @@map("audit_log")
+}
+
+model TenantQuota {
+  tenantId         String   @id @map("tenant_id") @db.Uuid
+  dailyCreditCap   Int      @map("daily_credit_cap")
+  monthlyCreditCap Int      @map("monthly_credit_cap")
+  notes            String?
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  @@map("tenant_quotas")
+}
+
+model CreditUsageDaily {
+  id         BigInt   @id @default(autoincrement())
+  tenantId   String   @map("tenant_id") @db.Uuid
+  day        DateTime @db.Date
+  totalSpent Int      @map("total_spent")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@unique([tenantId, day])
+  @@index([day])
+  @@map("credit_usage_daily")
+}
+
+model ReconciliationReport {
+  id              BigInt   @id @default(autoincrement())
+  ranAt           DateTime @default(now()) @map("ran_at")
+  tenantsChecked  Int      @map("tenants_checked")
+  mismatchesFound Int      @map("mismatches_found")
+  details         Json?
+
+  @@map("reconciliation_reports")
+}
+
+enum PaymentProvider {
+  stripe
+  wechat
+  alipay
+}
+
+enum PaymentOrderStatus {
+  pending
+  paid
+  failed
+  refunded
+  expired
+}
+
+model PaymentOrder {
+  id                String             @id @default(uuid()) @db.Uuid
+  tenantId          String             @map("tenant_id") @db.Uuid
+  userId            String             @map("user_id") @db.Uuid
+  provider          PaymentProvider
+  // 充值类型：subscription | credit_topup
+  kind              String
+  amountCents       Int                @map("amount_cents")
+  currency          String             @default("USD")
+  creditsAdded      Int                @map("credits_added")
+  status            PaymentOrderStatus @default(pending)
+  providerOrderId   String?            @map("provider_order_id")
+  providerSessionId String?            @map("provider_session_id")
+  metadata          Json?
+  paidAt            DateTime?          @map("paid_at")
+  createdAt         DateTime           @default(now()) @map("created_at")
+  updatedAt         DateTime           @updatedAt @map("updated_at")
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([providerSessionId])
+  @@map("payment_orders")
+}
+
+model PaymentEvent {
+  id         BigInt          @id @default(autoincrement())
+  orderId    String?         @map("order_id") @db.Uuid
+  provider   PaymentProvider
+  eventType  String          @map("event_type")
+  payload    Json
+  signature  String?
+  receivedAt DateTime        @default(now()) @map("received_at")
+
+  @@index([orderId])
+  @@map("payment_events")
+}
+
+// 白标：每个租户可有独立品牌（logo / 配色 / 自定义域名）
+// 生产：用 host header (e.g. shop.acme.com) 反查 customDomain 找到 tenant
+model TenantTheme {
+  tenantId       String   @id @map("tenant_id") @db.Uuid
+  brandName      String   @map("brand_name")
+  tagline        String?
+  logoUrl        String?  @map("logo_url")
+  faviconUrl     String?  @map("favicon_url")
+  brandColor     String   @default("#CC785C") @map("brand_color")
+  brandColorDark String?  @map("brand_color_dark")
+  accentColor    String?  @map("accent_color")
+  emailFromName  String?  @map("email_from_name")
+  customDomain   String?  @unique @map("custom_domain")
+  defaultLocale  String   @default("zh") @map("default_locale")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@map("tenant_themes")
+}
+
+enum ImportSource {
+  shopify_products_csv
+  shopify_orders_csv
+  amazon_listings_csv
+  amazon_business_report_csv
+  generic_csv
+}
+
+enum ImportStatus {
+  pending
+  parsing
+  importing
+  done
+  failed
+}
+
+model ImportJob {
+  id           String       @id @default(uuid()) @db.Uuid
+  tenantId     String       @map("tenant_id") @db.Uuid
+  userId       String       @map("user_id") @db.Uuid
+  source       ImportSource
+  filename     String
+  assetId      String?      @map("asset_id") @db.Uuid
+  status       ImportStatus @default(pending)
+  totalRows    Int          @default(0) @map("total_rows")
+  importedRows Int          @default(0) @map("imported_rows")
+  failedRows   Int          @default(0) @map("failed_rows")
+  errors       Json?
+  mapping      Json?
+  createdAt    DateTime     @default(now()) @map("created_at")
+  finishedAt   DateTime?    @map("finished_at")
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("import_jobs")
+}
+
+model ImportedProduct {
+  id          BigInt       @id @default(autoincrement())
+  tenantId    String       @map("tenant_id") @db.Uuid
+  importJobId String       @map("import_job_id") @db.Uuid
+  externalId  String       @map("external_id")
+  source      ImportSource
+  title       String?
+  sku         String?
+  price       Decimal?     @db.Decimal(10, 2)
+  currency    String?
+  inventory   Int?
+  imageUrl    String?      @map("image_url")
+  raw         Json
+  createdAt   DateTime     @default(now()) @map("created_at")
+
+  @@unique([tenantId, source, externalId])
+  @@index([tenantId, source])
+  @@map("imported_products")
+}
+
+model WorkflowTemplate {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  name        String
+  description String?
+  // React Flow nodes + edges + per-node tool/input
+  graph       Json
+  isShared    Boolean  @default(false) @map("is_shared")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([tenantId, updatedAt(sort: Desc)])
+  @@map("workflow_templates")
+}
+
+// === q · Eval (AI 输出质量评估) ===
+
+model EvalDataset {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String?  @map("tenant_id") @db.Uuid
+  name        String
+  description String?
+  cases       Json
+  isPublic    Boolean  @default(false) @map("is_public")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  runs EvalRun[]
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("eval_datasets")
+}
+
+enum EvalRunStatus {
+  running
+  done
+  failed
+}
+
+model EvalRun {
+  id           String        @id @default(uuid()) @db.Uuid
+  tenantId     String?       @map("tenant_id") @db.Uuid
+  datasetId    String        @map("dataset_id") @db.Uuid
+  model        String
+  agentRuntime String        @map("agent_runtime")
+  status       EvalRunStatus @default(running)
+  totalCases   Int           @default(0) @map("total_cases")
+  passed       Int           @default(0)
+  failed       Int           @default(0)
+  avgScore     Float?        @map("avg_score")
+  results      Json?
+  startedAt    DateTime      @default(now()) @map("started_at")
+  finishedAt   DateTime?     @map("finished_at")
+
+  dataset EvalDataset @relation(fields: [datasetId], references: [id])
+
+  @@index([datasetId, startedAt(sort: Desc)])
+  @@map("eval_runs")
+}
+
+// === r · GDPR DSAR (Data Subject Access Requests) ===
+
+enum DsarKind {
+  export
+  deletion
+}
+
+enum DsarStatus {
+  requested
+  processing
+  ready
+  expired
+  done
+}
+
+model DsarRequest {
+  id                String     @id @default(uuid()) @db.Uuid
+  tenantId          String     @map("tenant_id") @db.Uuid
+  userId            String     @map("user_id") @db.Uuid
+  kind              DsarKind
+  status            DsarStatus @default(requested)
+  downloadUrl       String?    @map("download_url")
+  downloadExpiresAt DateTime?  @map("download_expires_at")
+  errorMsg          String?    @map("error_msg")
+  createdAt         DateTime   @default(now()) @map("created_at")
+  finishedAt        DateTime?  @map("finished_at")
+
+  @@index([tenantId, userId])
+  // Stream E: self-serve page lists "my exports" sorted by createdAt desc; add covering index
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("dsar_requests")
+}
+
+// === s · 企业 SSO ===
+
+enum IdpType {
+  saml
+  oidc
+}
+
+model IdpConfig {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  type         IdpType
+  // OIDC-only
+  issuer       String?
+  clientId     String?  @map("client_id")
+  clientSecret String?  @map("client_secret")
+  // SAML-only
+  entryPoint   String?  @map("entry_point")
+  cert         String?  @db.Text
+  // Common
+  emailDomain  String   @unique @map("email_domain")
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@map("idp_configs")
+}
+
+// SsoConfigRow — admin-managed SSO config (newer model, supersedes IdpConfig).
+// Holds SAML metadata XML / OIDC issuer + clientId, JIT provisioning toggle, etc.
+model SsoConfigRow {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  emailDomain     String   @unique @map("email_domain")
+  protocol        String // 'saml' | 'oidc'
+  issuerUrl       String?  @map("issuer_url")
+  metadataXml     String?  @map("metadata_xml") @db.Text
+  clientId        String?  @map("client_id")
+  clientSecret    String?  @map("client_secret") // encrypted at rest in app layer
+  enabled         Boolean  @default(true)
+  jitProvisioning Boolean  @default(true) @map("jit_provisioning")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@map("sso_config_rows")
+}
+
+// === u · Model Benchmark Arena ===
+
+model BenchmarkRun {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String?  @map("tenant_id") @db.Uuid
+  taskId       String   @map("task_id")
+  prompt       String   @db.Text
+  models       String[]
+  results      Json
+  winnerModel  String?  @map("winner_model")
+  totalCostUsd Float?   @map("total_cost_usd")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("benchmark_runs")
+}
+
+// --- Arena (head-to-head model comparison) ---
+
+model BenchmarkArenaRun {
+  id         String    @id @default(uuid()) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  task       String    @db.Text
+  models     Json
+  status     String    @default("running")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  finishedAt DateTime? @map("finished_at")
+
+  results BenchmarkArenaResult[]
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("benchmark_arena_runs")
+}
+
+model BenchmarkArenaResult {
+  id           String   @id @default(uuid()) @db.Uuid
+  runId        String   @map("run_id") @db.Uuid
+  model        String
+  output       String   @db.Text
+  latencyMs    Int      @map("latency_ms")
+  costUsd      Float    @map("cost_usd")
+  tokensIn     Int      @map("tokens_in")
+  tokensOut    Int      @map("tokens_out")
+  errorMessage String?  @map("error_message") @db.Text
+  finishedAt   DateTime @default(now()) @map("finished_at")
+
+  run BenchmarkArenaRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId])
+  @@map("benchmark_arena_results")
+}
+
+// === t · 推广归因 ===
+
+enum InviteCodeStatus {
+  active
+  exhausted
+  revoked
+  expired
+}
+
+model InviteCode {
+  id           String           @id @default(uuid()) @db.Uuid
+  code         String           @unique
+  // 创建者 (NULL = 系统/admin 生成)
+  createdBy    String?          @map("created_by") @db.Uuid
+  // 这个邀请码授予的初始积分 (覆盖默认 5000)
+  bonusCredits Int              @default(5000) @map("bonus_credits")
+  // 这个邀请码授予的初始 plan
+  bonusPlan    TenantPlan?      @map("bonus_plan")
+  maxUses      Int              @default(1) @map("max_uses")
+  uses         Int              @default(0)
+  status       InviteCodeStatus @default(active)
+  expiresAt    DateTime?        @map("expires_at")
+  note         String?
+  createdAt    DateTime         @default(now()) @map("created_at")
+
+  redemptions InviteRedemption[]
+
+  @@map("invite_codes")
+}
+
+model InviteRedemption {
+  id           String   @id @default(uuid()) @db.Uuid
+  inviteCodeId String   @map("invite_code_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  redeemedAt   DateTime @default(now()) @map("redeemed_at")
+
+  inviteCode InviteCode @relation(fields: [inviteCodeId], references: [id])
+
+  @@unique([inviteCodeId, userId])
+  @@map("invite_redemptions")
+}
+
+enum AffiliateStatus {
+  active
+  paused
+  banned
+}
+
+enum CommissionStatus {
+  pending
+  approved
+  paid
+  reversed
+}
+
+model Affiliate {
+  id               String          @id @default(uuid()) @db.Uuid
+  userId           String          @unique @map("user_id") @db.Uuid
+  referralCode     String          @unique @map("referral_code")
+  firstOrderRate   Float           @default(0.30) @map("first_order_rate")
+  recurringRate    Float           @default(0.10) @map("recurring_rate")
+  attributionDays  Int             @default(7) @map("attribution_days")
+  status           AffiliateStatus @default(active)
+  payoutEmail      String?         @map("payout_email")
+  totalEarnedCents Int             @default(0) @map("total_earned_cents")
+  totalPaidCents   Int             @default(0) @map("total_paid_cents")
+  createdAt        DateTime        @default(now()) @map("created_at")
+
+  referrals   AffiliateReferral[]
+  commissions Commission[]
+
+  @@map("affiliates")
+}
+
+model AffiliateReferral {
+  id             String    @id @default(uuid()) @db.Uuid
+  affiliateId    String    @map("affiliate_id") @db.Uuid
+  referredUserId String?   @map("referred_user_id") @db.Uuid
+  visitorId      String    @map("visitor_id")
+  landingPath    String?   @map("landing_path")
+  attributedAt   DateTime  @default(now()) @map("attributed_at")
+  convertedAt    DateTime? @map("converted_at")
+
+  affiliate Affiliate @relation(fields: [affiliateId], references: [id])
+
+  @@index([affiliateId, attributedAt(sort: Desc)])
+  @@index([visitorId])
+  @@map("affiliate_referrals")
+}
+
+model Commission {
+  id             String           @id @default(uuid()) @db.Uuid
+  affiliateId    String           @map("affiliate_id") @db.Uuid
+  paymentOrderId String           @map("payment_order_id") @db.Uuid
+  amountCents    Int              @map("amount_cents")
+  rate           Float
+  isFirstOrder   Boolean          @map("is_first_order")
+  status         CommissionStatus @default(pending)
+  createdAt      DateTime         @default(now()) @map("created_at")
+  approvedAt     DateTime?        @map("approved_at")
+  paidAt         DateTime?        @map("paid_at")
+
+  affiliate Affiliate @relation(fields: [affiliateId], references: [id])
+
+  @@index([affiliateId, createdAt(sort: Desc)])
+  @@index([status, createdAt])
+  @@map("commissions")
+}
+
+// Postgres-backed job queue. SELECT ... FOR UPDATE SKIP LOCKED 安全并发拉取。
+// 取代 BullMQ/Redis，省 1 个服务。
+enum JobQueueStatus {
+  pending
+  running
+  done
+  failed
+  dead
+}
+
+model JobQueueItem {
+  id          BigInt         @id @default(autoincrement())
+  queue       String
+  payload     Json
+  status      JobQueueStatus @default(pending)
+  priority    Int            @default(50)
+  attempts    Int            @default(0)
+  maxAttempts Int            @default(3) @map("max_attempts")
+  lastError   String?        @map("last_error") @db.Text
+  runAt       DateTime       @default(now()) @map("run_at")
+  lockedAt    DateTime?      @map("locked_at")
+  lockedBy    String?        @map("locked_by")
+  finishedAt  DateTime?      @map("finished_at")
+  createdAt   DateTime       @default(now()) @map("created_at")
+
+  @@index([queue, status, runAt])
+  @@index([status, runAt])
+  @@map("job_queue")
+}
+
+// Outgoing webhook system: 用户配 URL + secret，事件触发 → 异步投递（job_queue 退避重试）。
+enum WebhookStatus {
+  active
+  paused
+  failed
+}
+
+model WebhookSubscription {
+  id            String        @id @default(uuid()) @db.Uuid
+  tenantId      String        @map("tenant_id") @db.Uuid
+  url           String
+  secret        String
+  events        String[]
+  status        WebhookStatus @default(active)
+  failureCount  Int           @default(0) @map("failure_count")
+  lastSuccessAt DateTime?     @map("last_success_at")
+  lastFailureAt DateTime?     @map("last_failure_at")
+  createdAt     DateTime      @default(now()) @map("created_at")
+
+  deliveries WebhookDelivery[]
+
+  @@index([tenantId])
+  @@map("webhook_subscriptions")
+}
+
+model WebhookDelivery {
+  id             BigInt    @id @default(autoincrement())
+  subscriptionId String    @map("subscription_id") @db.Uuid
+  eventType      String    @map("event_type")
+  payload        Json
+  attempt        Int       @default(1)
+  responseStatus Int?      @map("response_status")
+  responseBody   String?   @map("response_body") @db.Text
+  signature      String
+  // dispatched / succeeded / failed / dead
+  status         String
+  attemptedAt    DateTime  @default(now()) @map("attempted_at")
+  succeededAt    DateTime? @map("succeeded_at")
+
+  subscription WebhookSubscription @relation(fields: [subscriptionId], references: [id])
+
+  @@index([subscriptionId, attemptedAt(sort: Desc)])
+  @@map("webhook_deliveries")
+}
+
+model AttributionEvent {
+  id          BigInt   @id @default(autoincrement())
+  visitorId   String   @map("visitor_id")
+  userId      String?  @map("user_id") @db.Uuid
+  utmSource   String?  @map("utm_source")
+  utmMedium   String?  @map("utm_medium")
+  utmCampaign String?  @map("utm_campaign")
+  utmContent  String?  @map("utm_content")
+  referer     String?
+  landingPath String?  @map("landing_path")
+  // signup | first_chat | first_purchase
+  event       String
+  amountCents Int?     @map("amount_cents")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([utmSource, createdAt(sort: Desc)])
+  @@index([visitorId])
+  @@map("attribution_events")
+}
+
+// Feature flags + A/B experiments.
+// Evaluation is deterministic per (tenant|user, flag) via FNV-1a hash bucketing so the
+// same subject always gets the same variant — no sticky-bucket table needed.
+enum FeatureFlagStatus {
+  off
+  rollout
+  on
+}
+
+model FeatureFlag {
+  id          String            @id @default(uuid()) @db.Uuid
+  // Global flag — null tenantId means platform-wide; otherwise scoped to one tenant.
+  tenantId    String?           @map("tenant_id") @db.Uuid
+  key         String
+  description String?
+  status      FeatureFlagStatus @default(off)
+  // 0..100 percentage roll-out; only consulted when status = rollout.
+  rolloutPct  Int               @default(0) @map("rollout_pct")
+  // JSON targeting: { tenantIds?: [], userIds?: [], plans?: [] }. Matched subjects always get true.
+  targeting   Json              @default("{}")
+  // For A/B: list of variant keys (e.g. ["control","blue","green"]). Empty = boolean flag.
+  variants    String[]          @default([])
+  // Bucketing seed — change to re-randomize an existing flag.
+  salt        String            @default("")
+  // Conversion metrics this experiment tracks; cron pre-computes a result row per metric per day.
+  // Each entry is an AttributionEvent.event value, e.g. ["signup","first_purchase"].
+  metrics     String[]          @default([])
+  updatedBy   String?           @map("updated_by") @db.Uuid
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+
+  exposures FeatureFlagExposure[]
+  results   ExperimentResult[]
+
+  @@unique([tenantId, key])
+  @@index([key])
+  @@map("feature_flags")
+}
+
+// Pre-computed daily conversion snapshots — cron writes here, UI reads here.
+// (flagId, eventKey, computedFor) is the natural key; latest row per (flag, event) wins.
+model ExperimentResult {
+  id          BigInt   @id @default(autoincrement())
+  flagId      String   @map("flag_id") @db.Uuid
+  eventKey    String   @map("event_key")
+  computedFor DateTime @map("computed_for") @db.Date
+  windowDays  Int      @map("window_days")
+  control     String?
+  payload     Json
+  totalUsers  Int      @map("total_users")
+  computedAt  DateTime @default(now()) @map("computed_at")
+
+  flag FeatureFlag @relation(fields: [flagId], references: [id], onDelete: Cascade)
+
+  @@unique([flagId, eventKey, computedFor])
+  @@index([flagId, computedFor(sort: Desc)])
+  @@map("experiment_results")
+}
+
+// ModelRouter telemetry: 每次 LLM 调用一行。审计、对账、估算"智能路由 vs 全 Opus"实际省了多少钱。
+model ModelUsage {
+  id                   BigInt   @id @default(autoincrement())
+  tenantId             String?  @map("tenant_id") @db.Uuid
+  userId               String?  @map("user_id") @db.Uuid
+  conversationId       String?  @map("conversation_id") @db.Uuid
+  // claude-haiku-4-5-* / claude-sonnet-4-6 / claude-opus-4-7
+  model                String
+  // haiku | sonnet | opus  — router 实际选择的档位
+  tier                 String
+  // ModelRouter.decide().reason —— 为什么选这档（流量分析用）
+  routerReason         String?  @map("router_reason")
+  inputTokens          Int      @default(0) @map("input_tokens")
+  outputTokens         Int      @default(0) @map("output_tokens")
+  // 实际美元成本（每个 model 不同 input/output 单价计算后）
+  actualUsdMicro       BigInt   @default(0) @map("actual_usd_micro")
+  // 如果所有调用都用 opus 的成本——节省金额 = baselineUsdMicro - actualUsdMicro
+  baselineOpusUsdMicro BigInt   @default(0) @map("baseline_opus_usd_micro")
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+  @@index([model, createdAt(sort: Desc)])
+  @@map("model_usage")
+}
+
+// Daily rollup of ModelUsage — cron 每小时刷新当天 + 一次性补昨天。
+// 看板查询走这个，避免每次面板加载都 groupBy 几百万行原始表。
+model ModelUsageDaily {
+  id                   BigInt   @id @default(autoincrement())
+  day                  DateTime @db.Date
+  tenantId             String?  @map("tenant_id") @db.Uuid
+  tier                 String
+  calls                Int      @default(0)
+  inputTokens          BigInt   @default(0) @map("input_tokens")
+  outputTokens         BigInt   @default(0) @map("output_tokens")
+  actualUsdMicro       BigInt   @default(0) @map("actual_usd_micro")
+  baselineOpusUsdMicro BigInt   @default(0) @map("baseline_opus_usd_micro")
+  computedAt           DateTime @default(now()) @map("computed_at")
+
+  @@unique([day, tenantId, tier])
+  @@index([day(sort: Desc)])
+  @@map("model_usage_daily")
+}
+
+// Audit trail of every alert dispatch — admin UI 查历史，事后复盘"那条告警谁收到了 / 收没收到"。
+model AlertLog {
+  id          BigInt   @id @default(autoincrement())
+  dedupeKey   String   @map("dedupe_key")
+  severity    String
+  title       String
+  body        String   @db.Text
+  fields      Json     @default("{}")
+  // 实际派发的 sink ['slack','email','log']；空 = 无 sink 配置
+  sinks       String[] @default([])
+  // 派发是否成功（所有 sink 至少一个成功）。false = 全失败
+  sent        Boolean  @default(false)
+  deduped     Boolean  @default(false)
+  force       Boolean  @default(false)
+  errorDetail String?  @map("error_detail")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt(sort: Desc)])
+  @@index([severity, createdAt(sort: Desc)])
+  @@index([dedupeKey, createdAt(sort: Desc)])
+  @@map("alert_logs")
+}
+
+// Per-tenant monthly LLM cost budget. 不设记录 = 不限；softCapUsd 触发告警 + 强降到 haiku 直到月底。
+// hardCapUsd 是停服阈值（超过完全不让发 LLM 请求 —— 业务层兜底，保护财务）。
+model LlmBudget {
+  tenantId    String   @id @map("tenant_id") @db.Uuid
+  // 软限：超出 → 强制路由到 Haiku（最便宜）+ 告警 ops
+  softCapUsd  Float    @map("soft_cap_usd")
+  // 硬限：超出 → router 拒绝调用（throw）。null = 不设
+  hardCapUsd  Float?   @map("hard_cap_usd")
+  notifyEmail String?  @map("notify_email")
+  updatedBy   String?  @map("updated_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("llm_budgets")
+}
+
+// 手动静默某个 alert dedupeKey 一段时间 —— ops 主动关闭已知噪点。
+// AlertService.send() 会先查这张表，命中且未过期则跳过派发（log + alert_log 仍然记录）。
+model AlertSilence {
+  dedupeKey  String   @id @map("dedupe_key")
+  reason     String?
+  silencedBy String?  @map("silenced_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at")
+  expiresAt  DateTime @map("expires_at")
+
+  @@index([expiresAt])
+  @@map("alert_silences")
+}
+
+// Tool result cache —— 同 tenant 同 input 重复调用同工具时直接复用结果，跳过 LLM 等工具执行。
+// 命中信息进 ToolCacheHit 表，每天 rollup 一次给 admin 看 hit rate。
+model ToolCache {
+  // (tenantId, toolName, inputHash) 唯一
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  toolName     String    @map("tool_name")
+  // sha256 of canonical-JSON(input)
+  inputHash    String    @map("input_hash")
+  output       Json
+  artifacts    Json?
+  // 工具自报的 credits 消耗 —— 命中时这部分钱直接省下
+  creditsSaved Int       @default(0) @map("credits_saved")
+  hitCount     Int       @default(0) @map("hit_count")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  expiresAt    DateTime  @map("expires_at")
+  lastHitAt    DateTime? @map("last_hit_at")
+
+  @@unique([tenantId, toolName, inputHash])
+  @@index([expiresAt])
+  @@index([toolName, createdAt(sort: Desc)])
+  @@map("tool_cache")
+}
+
+// Human-in-the-loop 审批：当工具 definition.requiresApproval = true 时，运行时 pause，
+// 写一条 pending 记录 → 前端 modal 提示 → 用户 approve/reject → runtime resume。
+enum ToolApprovalStatus {
+  pending
+  approved
+  rejected
+  expired
+}
+
+model ToolApprovalRequest {
+  id             String             @id @default(uuid()) @db.Uuid
+  tenantId       String             @map("tenant_id") @db.Uuid
+  userId         String             @map("user_id") @db.Uuid
+  conversationId String             @map("conversation_id") @db.Uuid
+  toolName       String             @map("tool_name")
+  // Claude 给的 tool_use_id —— 用来在 runtime 唤醒对的等待者
+  toolUseId      String             @map("tool_use_id")
+  input          Json
+  reason         String?
+  status         ToolApprovalStatus @default(pending)
+  decidedBy      String?            @map("decided_by") @db.Uuid
+  decisionNote   String?            @map("decision_note")
+  createdAt      DateTime           @default(now()) @map("created_at")
+  decidedAt      DateTime?          @map("decided_at")
+  expiresAt      DateTime           @map("expires_at")
+
+  @@index([tenantId, status, createdAt(sort: Desc)])
+  @@index([conversationId, status])
+  @@map("tool_approval_requests")
+}
+
+// Planner step trace: 每个 plan step 落地一行，用于 P95 / 趋势分析"哪步最慢"。
+// (conversationId, stepId) 是自然 key —— 同对话同 step 不会重复（done 只触发一次写入）。
+model PlanStepTrace {
+  id             BigInt   @id @default(autoincrement())
+  tenantId       String?  @map("tenant_id") @db.Uuid
+  userId         String?  @map("user_id") @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  stepId         String   @map("step_id")
+  toolName       String   @map("tool_name")
+  intent         String?
+  status         String // done / failed / skipped
+  durationMs     Int      @map("duration_ms")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([conversationId, stepId])
+  @@index([toolName, createdAt(sort: Desc)])
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("plan_step_traces")
+}
+
+// Plan step P95 每日 rollup —— 90 天前原始 trace 删掉后这里仍保留长期趋势。
+// 每天凌晨 cron 跑一次：上一天的 P50/P95/P99 用 percentile_cont 算好写入。
+model PlanStepDailyP95 {
+  id         BigInt   @id @default(autoincrement())
+  day        DateTime @db.Date
+  toolName   String   @map("tool_name")
+  count      Int
+  p50Ms      Int      @map("p50_ms")
+  p95Ms      Int      @map("p95_ms")
+  p99Ms      Int      @map("p99_ms")
+  maxMs      Int      @map("max_ms")
+  avgMs      Int      @map("avg_ms")
+  computedAt DateTime @default(now()) @map("computed_at")
+
+  @@unique([day, toolName])
+  @@index([toolName, day(sort: Desc)])
+  @@map("plan_step_daily_p95")
+}
+
+// RAG: 用户上传的知识库文档（manual / Amazon listing pdf / 卖家手册 / 政策文档...）
+// 一个 doc 切多个 chunk，每个 chunk 带 embedding，查询时 cosine 召回 top-K + rerank。
+model KnowledgeDoc {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  userId     String?  @map("user_id") @db.Uuid
+  title      String
+  source     String? // file / url / pasted
+  uri        String? // S3 key 或原 URL
+  mimeType   String?  @map("mime_type")
+  // 标签：用于按主题过滤检索（"policy", "competitor_X", "my_listing"）
+  tags       String[]
+  chunkCount Int      @default(0) @map("chunk_count")
+  status     String   @default("ready") // pending / ready / failed
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  chunks KnowledgeChunk[]
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([tenantId, tags])
+  @@map("knowledge_docs")
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Workflow engine —— 用户在 UI 可视化编排的多步自动化（cron / webhook / event 触发）。
+// 一个 Workflow 有多个 version，每个 version 是 immutable 的 DAG 结构。
+// 运行实例叫 WorkflowRun，每步执行叫 WorkflowStepRun。
+// ═══════════════════════════════════════════════════════════════
+enum WorkflowStatus {
+  draft
+  active
+  paused
+  archived
+}
+
+enum WorkflowRunStatus {
+  queued
+  running
+  succeeded
+  failed
+  canceled
+  timeout
+  paused
+  waiting
+}
+
+enum WorkflowStepStatus {
+  pending
+  running
+  succeeded
+  failed
+  skipped
+  retrying
+  waiting
+  canceled
+}
+
+enum WorkflowSignalKind {
+  cancel
+  pause
+  resume
+  event
+}
+
+enum WorkflowDeadLetterStatus {
+  open
+  replaying
+  resolved
+  discarded
+}
+
+enum TriggerKind {
+  manual
+  cron
+  webhook
+  event
+  webhook_inbound
+}
+
+model Workflow {
+  id            String             @id @default(uuid()) @db.Uuid
+  tenantId      String             @map("tenant_id") @db.Uuid
+  userId        String             @map("user_id") @db.Uuid
+  name          String
+  description   String?
+  status        WorkflowStatus     @default(draft)
+  activeVersion Int                @default(1) @map("active_version")
+  lastRunAt     DateTime?          @map("last_run_at")
+  lastRunStatus WorkflowRunStatus? @map("last_run_status")
+  createdAt     DateTime           @default(now()) @map("created_at")
+  updatedAt     DateTime           @updatedAt @map("updated_at")
+
+  versions    WorkflowVersion[]
+  runs        WorkflowRun[]
+  triggers    WorkflowTrigger[]
+  deadLetters WorkflowDeadLetter[]
+
+  @@index([tenantId, status, lastRunAt(sort: Desc)])
+  @@map("workflows")
+}
+
+model WorkflowVersion {
+  id         String   @id @default(uuid()) @db.Uuid
+  workflowId String   @map("workflow_id") @db.Uuid
+  version    Int
+  definition Json
+  createdBy  String?  @map("created_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@unique([workflowId, version])
+  @@map("workflow_versions")
+}
+
+model WorkflowTrigger {
+  id         String      @id @default(uuid()) @db.Uuid
+  workflowId String      @map("workflow_id") @db.Uuid
+  kind       TriggerKind
+  config     Json
+  enabled    Boolean     @default(true)
+  nextFireAt DateTime?   @map("next_fire_at")
+  lastFireAt DateTime?   @map("last_fire_at")
+  createdAt  DateTime    @default(now()) @map("created_at")
+
+  /// Stream B — Webhook + event subscribe + manual fire metadata.
+  /// `webhookToken` is the public URL slug (POST /workflow-engine/hooks/:token) — unique across all tenants.
+  /// `hmacSecret` is the shared secret callers HMAC-SHA256 the raw body with; if NULL the trigger is unsigned.
+  /// `eventName` is the internal bus event name (opportunity.scan.done, review.created, etc) for kind='event'.
+  /// `lastFiredAt` mirrors lastFireAt with a name the trigger-management UI uses; we keep both for backcompat.
+  /// `firedCount` is a cheap running counter for the management dashboard.
+  webhookToken String?   @unique @map("webhook_token")
+  hmacSecret   String?   @map("hmac_secret")
+  eventName    String?   @map("event_name")
+  lastFiredAt  DateTime? @map("last_fired_at")
+  firedCount   Int       @default(0) @map("fired_count")
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@index([enabled, nextFireAt])
+  @@index([kind, enabled])
+  @@index([kind, eventName, enabled])
+  @@map("workflow_triggers")
+}
+
+model WorkflowRun {
+  id           String            @id @default(uuid()) @db.Uuid
+  workflowId   String            @map("workflow_id") @db.Uuid
+  versionId    String            @map("version_id") @db.Uuid
+  tenantId     String            @map("tenant_id") @db.Uuid
+  triggeredBy  String            @map("triggered_by")
+  status       WorkflowRunStatus @default(queued)
+  inputs       Json              @default("{}")
+  outputs      Json?
+  errorMessage String?           @map("error_message") @db.Text
+  startedAt    DateTime?         @map("started_at")
+  finishedAt   DateTime?         @map("finished_at")
+  durationMs   Int?              @map("duration_ms")
+  createdAt    DateTime          @default(now()) @map("created_at")
+
+  /// Parent run when triggered by call_workflow (sub-workflow). NULL for top-level runs.
+  parentRunId  String?   @map("parent_run_id") @db.Uuid
+  parentNodeId String?   @map("parent_node_id")
+  /// Live signal-bus epoch — bumped by every signal. Executor polls to detect cancel/pause/resume mid-flight.
+  signalEpoch  Int       @default(0) @map("signal_epoch")
+  /// When set, executor pauses before the next layer; cleared on resume.
+  pausedAt     DateTime? @map("paused_at")
+  /// Set by wait_event action while parked on an external token.
+  waitingUntil DateTime? @map("waiting_until")
+
+  workflow    Workflow             @relation(fields: [workflowId], references: [id])
+  steps       WorkflowStepRun[]
+  signals     WorkflowSignal[]
+  waitTokens  WorkflowWaitToken[]
+  parentRun   WorkflowRun?         @relation("WorkflowRunParent", fields: [parentRunId], references: [id], onDelete: SetNull)
+  childRuns   WorkflowRun[]        @relation("WorkflowRunParent")
+  deadLetters WorkflowDeadLetter[]
+
+  @@index([workflowId, createdAt(sort: Desc)])
+  @@index([tenantId, status, createdAt(sort: Desc)])
+  @@index([parentRunId])
+  @@map("workflow_runs")
+}
+
+model WorkflowStepRun {
+  id           String             @id @default(uuid()) @db.Uuid
+  runId        String             @map("run_id") @db.Uuid
+  nodeId       String             @map("node_id")
+  nodeType     String             @map("node_type")
+  status       WorkflowStepStatus @default(pending)
+  attempt      Int                @default(1)
+  inputs       Json?
+  outputs      Json?
+  errorMessage String?            @map("error_message") @db.Text
+  startedAt    DateTime?          @map("started_at")
+  finishedAt   DateTime?          @map("finished_at")
+  durationMs   Int?               @map("duration_ms")
+
+  run WorkflowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, nodeId, attempt])
+  @@index([runId, status])
+  @@map("workflow_step_runs")
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Workflow signals, wait-tokens & dead-letter queue (Stream A).
+//
+// Signals: out-of-band cancel / pause / resume / event delivered to a running
+// workflow. Stored row-by-row so we have an audit trail; the executor
+// observes them via a refresh of WorkflowRun.signalEpoch every layer.
+//
+// WaitToken: when an action enters wait_event mode the executor parks the run
+// (status=waiting) and inserts a token row. An incoming event signal that
+// matches the token wakes the run by inserting an "event" signal payload.
+//
+// DeadLetter: failed steps that have exhausted their retry policy can be
+// captured for offline triage / manual replay. Idempotent on (runId,nodeId).
+// ═══════════════════════════════════════════════════════════════
+model WorkflowSignal {
+  id        String             @id @default(uuid()) @db.Uuid
+  runId     String             @map("run_id") @db.Uuid
+  tenantId  String             @map("tenant_id") @db.Uuid
+  kind      WorkflowSignalKind
+  /// For event signals: the wait-token name being delivered to
+  eventKey  String?            @map("event_key")
+  /// Free-form signal payload (event data, cancel reason, etc.)
+  payload   Json?
+  /// Who/what raised the signal (user id, system, trigger).
+  source    String?
+  consumed  Boolean            @default(false)
+  createdAt DateTime           @default(now()) @map("created_at")
+  consumedAt DateTime?         @map("consumed_at")
+
+  run WorkflowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, consumed, createdAt])
+  @@index([tenantId, kind, createdAt(sort: Desc)])
+  @@map("workflow_signals")
+}
+
+model WorkflowWaitToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  runId     String   @map("run_id") @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  nodeId    String   @map("node_id")
+  /// Unique within tenant — the event_key the workflow is blocking on
+  tokenKey  String   @map("token_key")
+  /// Optional expression filter the inbound event must match (predicate)
+  filterExpr String? @map("filter_expr") @db.Text
+  expiresAt DateTime? @map("expires_at")
+  resolved  Boolean   @default(false)
+  resolvedAt DateTime? @map("resolved_at")
+  resolvedPayload Json? @map("resolved_payload")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  run WorkflowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, tokenKey, resolved])
+  @@index([runId, nodeId])
+  @@map("workflow_wait_tokens")
+}
+
+model WorkflowDeadLetter {
+  id           String                   @id @default(uuid()) @db.Uuid
+  tenantId     String                   @map("tenant_id") @db.Uuid
+  workflowId   String                   @map("workflow_id") @db.Uuid
+  runId        String                   @map("run_id") @db.Uuid
+  nodeId       String                   @map("node_id")
+  nodeType     String                   @map("node_type")
+  errorCode    String?                  @map("error_code")
+  errorClass   String?                  @map("error_class")
+  errorMessage String                   @map("error_message") @db.Text
+  attempts     Int                      @default(1)
+  inputs       Json?
+  status       WorkflowDeadLetterStatus @default(open)
+  replayRunId  String?                  @map("replay_run_id") @db.Uuid
+  createdAt    DateTime                 @default(now()) @map("created_at")
+  resolvedAt   DateTime?                @map("resolved_at")
+
+  workflow Workflow    @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  run      WorkflowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, nodeId])
+  @@index([tenantId, status, createdAt(sort: Desc)])
+  @@index([workflowId, status])
+  @@map("workflow_dead_letters")
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Workflow alerting (Stream F).
+//
+// AlertRule rows describe a condition (failure-rate / SLA / DLQ-growth / dead-trigger)
+// that is evaluated periodically by alert-evaluator.cron.ts. When the condition fires,
+// the evaluator emits a Notification (in-app + email via NotificationService) and
+// records the firing in WorkflowAlertFiring so the UI can show a history + so we can
+// dedupe on the cooldownMin window.
+// ═══════════════════════════════════════════════════════════════
+enum WorkflowAlertRuleKind {
+  failure_rate         // failed runs / total runs over window > threshold
+  sla_breach           // p95 latency over window > threshold ms
+  dlq_growth           // open dead-letters in window > threshold count
+  dead_trigger         // cron/webhook trigger has not fired in window
+}
+
+enum WorkflowAlertSeverity {
+  info
+  warning
+  critical
+}
+
+model WorkflowAlertRule {
+  id           String                @id @default(uuid()) @db.Uuid
+  tenantId     String                @map("tenant_id") @db.Uuid
+  /// Scope: NULL = all workflows in tenant; otherwise scoped to a single workflow
+  workflowId   String?               @map("workflow_id") @db.Uuid
+  name         String
+  kind         WorkflowAlertRuleKind
+  severity     WorkflowAlertSeverity @default(warning)
+  enabled      Boolean               @default(true)
+  /// Look-back window for evaluation (minutes). e.g. 60 = "in the last hour"
+  windowMin    Int                   @default(60) @map("window_min")
+  /// Numeric threshold; semantics depend on kind (rate 0..1 / ms / count)
+  threshold    Float
+  /// Minimum sample size before the rule can fire (avoid 1/1 = 100% false-alarms)
+  minSamples   Int                   @default(5) @map("min_samples")
+  /// Cooldown window after a firing — same rule will not fire again within this many minutes
+  cooldownMin  Int                   @default(60) @map("cooldown_min")
+  /// Free-form config: e.g. { nodeType: "llm_generate" }, { kind: "cron" }
+  config       Json                  @default("{}")
+  /// When the rule was last evaluated (success path)
+  lastEvalAt   DateTime?             @map("last_eval_at")
+  /// When this rule most recently fired (drives cooldown)
+  lastFiredAt  DateTime?             @map("last_fired_at")
+  createdBy    String?               @map("created_by") @db.Uuid
+  createdAt    DateTime              @default(now()) @map("created_at")
+  updatedAt    DateTime              @updatedAt @map("updated_at")
+
+  firings WorkflowAlertFiring[]
+
+  @@index([tenantId, enabled])
+  @@index([workflowId, enabled])
+  @@map("workflow_alert_rules")
+}
+
+model WorkflowAlertFiring {
+  id          String                 @id @default(uuid()) @db.Uuid
+  ruleId      String                 @map("rule_id") @db.Uuid
+  tenantId    String                 @map("tenant_id") @db.Uuid
+  workflowId  String?                @map("workflow_id") @db.Uuid
+  severity    WorkflowAlertSeverity
+  message     String                 @db.Text
+  /// Snapshot of the metric value that tripped the rule (e.g. 0.23 for 23% failure rate)
+  observedVal Float                  @map("observed_val")
+  threshold   Float
+  windowMin   Int                    @map("window_min")
+  context     Json?
+  /// notification.id once the notification is emitted
+  notificationId String?             @map("notification_id")
+  firedAt     DateTime               @default(now()) @map("fired_at")
+
+  rule WorkflowAlertRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@index([ruleId, firedAt(sort: Desc)])
+  @@index([tenantId, firedAt(sort: Desc)])
+  @@map("workflow_alert_firings")
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Amazon SP-API integration —— OAuth tokens + 同步的 orders / inventory / ads campaigns / reports.
+// ═══════════════════════════════════════════════════════════════
+model AmazonAccount {
+  id                   String    @id @default(uuid()) @db.Uuid
+  tenantId             String    @map("tenant_id") @db.Uuid
+  sellerId             String    @map("seller_id")
+  marketplaceId        String    @map("marketplace_id")
+  accountName          String?   @map("account_name")
+  refreshToken         String    @map("refresh_token") @db.Text
+  accessToken          String?   @map("access_token") @db.Text
+  accessTokenExpiresAt DateTime? @map("access_token_expires_at")
+  region               String    @default("NA") // NA / EU / FE
+  lwaClientId          String?   @map("lwa_client_id")
+  lastSyncAt           DateTime? @map("last_sync_at")
+  syncStatus           String    @default("idle") @map("sync_status") // idle / syncing / failed
+  syncError            String?   @map("sync_error") @db.Text
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  orders         AmazonOrder[]
+  inventoryItems AmazonInventoryItem[]
+  campaigns      AmazonAdCampaign[]
+  reports        AmazonReport[]
+
+  @@unique([tenantId, sellerId, marketplaceId])
+  @@index([tenantId])
+  @@map("amazon_accounts")
+}
+
+model AmazonOrder {
+  id                 String   @id @default(uuid()) @db.Uuid
+  accountId          String   @map("account_id") @db.Uuid
+  amazonOrderId      String   @map("amazon_order_id")
+  purchaseDate       DateTime @map("purchase_date")
+  lastUpdateDate     DateTime @map("last_update_date")
+  orderStatus        String   @map("order_status")
+  fulfillmentChannel String?  @map("fulfillment_channel") // FBA / FBM
+  buyerEmail         String?  @map("buyer_email")
+  buyerName          String?  @map("buyer_name")
+  shippingAddress    Json?    @map("shipping_address")
+  itemsCount         Int      @default(0) @map("items_count")
+  amountCents        Int      @map("amount_cents")
+  currency           String   @default("USD")
+  marketplaceId      String   @map("marketplace_id")
+  isPrime            Boolean  @default(false) @map("is_prime")
+  isBusinessOrder    Boolean  @default(false) @map("is_business_order")
+  rawJson            Json?    @map("raw_json")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  account AmazonAccount     @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  items   AmazonOrderItem[]
+
+  @@unique([accountId, amazonOrderId])
+  @@index([accountId, purchaseDate(sort: Desc)])
+  @@index([orderStatus, purchaseDate(sort: Desc)])
+  @@map("amazon_orders")
+}
+
+model AmazonOrderItem {
+  id            String  @id @default(uuid()) @db.Uuid
+  orderId       String  @map("order_id") @db.Uuid
+  asin          String
+  sku           String
+  title         String
+  quantity      Int
+  priceCents    Int     @map("price_cents")
+  taxCents      Int     @default(0) @map("tax_cents")
+  shippingCents Int     @default(0) @map("shipping_cents")
+  promoCents    Int     @default(0) @map("promo_cents")
+  conditionId   String? @map("condition_id")
+
+  order AmazonOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([asin])
+  @@index([sku])
+  @@map("amazon_order_items")
+}
+
+model AmazonInventoryItem {
+  id                  String   @id @default(uuid()) @db.Uuid
+  accountId           String   @map("account_id") @db.Uuid
+  sku                 String
+  asin                String?
+  fnsku               String?
+  productName         String?  @map("product_name")
+  conditionType       String?  @map("condition_type")
+  totalQuantity       Int      @default(0) @map("total_quantity")
+  fulfillableQuantity Int      @default(0) @map("fulfillable_quantity")
+  inboundQuantity     Int      @default(0) @map("inbound_quantity")
+  reservedQuantity    Int      @default(0) @map("reserved_quantity")
+  unsellableQuantity  Int      @default(0) @map("unsellable_quantity")
+  marketplaceId       String   @map("marketplace_id")
+  lastUpdatedAt       DateTime @map("last_updated_at")
+  rawJson             Json?    @map("raw_json")
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  account AmazonAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, sku, marketplaceId])
+  @@index([accountId, lastUpdatedAt(sort: Desc)])
+  @@index([asin])
+  @@map("amazon_inventory_items")
+}
+
+enum AdCampaignStatus {
+  enabled
+  paused
+  archived
+}
+
+model AmazonAdCampaign {
+  id               String           @id @default(uuid()) @db.Uuid
+  accountId        String           @map("account_id") @db.Uuid
+  amazonCampaignId String           @map("amazon_campaign_id")
+  name             String
+  campaignType     String           @map("campaign_type") // sponsoredProducts / sponsoredBrands / sponsoredDisplay
+  targetingType    String?          @map("targeting_type") // auto / manual
+  state            AdCampaignStatus @default(enabled)
+  dailyBudgetCents Int              @map("daily_budget_cents")
+  startDate        DateTime         @map("start_date")
+  endDate          DateTime?        @map("end_date")
+  marketplaceId    String           @map("marketplace_id")
+  // 最近 7 天聚合统计（每次 sync 更新）
+  impressions7d    Int              @default(0) @map("impressions_7d")
+  clicks7d         Int              @default(0) @map("clicks_7d")
+  spendCents7d     Int              @default(0) @map("spend_cents_7d")
+  salesCents7d     Int              @default(0) @map("sales_cents_7d")
+  acos7d           Float?           @map("acos_7d")
+  ctr7d            Float?           @map("ctr_7d")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+
+  account AmazonAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, amazonCampaignId])
+  @@index([accountId, state])
+  @@map("amazon_ad_campaigns")
+}
+
+enum ReportStatus {
+  requested
+  processing
+  done
+  failed
+  expired
+}
+
+model AmazonReport {
+  id            String       @id @default(uuid()) @db.Uuid
+  accountId     String       @map("account_id") @db.Uuid
+  reportType    String       @map("report_type")
+  reportId      String?      @map("report_id") // Amazon 返回的 id
+  documentId    String?      @map("document_id")
+  status        ReportStatus @default(requested)
+  startDate     DateTime?    @map("start_date")
+  endDate       DateTime?    @map("end_date")
+  marketplaceId String       @map("marketplace_id")
+  downloadUrl   String?      @map("download_url") @db.Text
+  errorMessage  String?      @map("error_message") @db.Text
+  rowCount      Int?         @map("row_count")
+  createdAt     DateTime     @default(now()) @map("created_at")
+  completedAt   DateTime?    @map("completed_at")
+
+  account AmazonAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, createdAt(sort: Desc)])
+  @@index([status])
+  @@map("amazon_reports")
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Document ingestion pipeline —— PDF / URL / HTML 异步处理后入 KnowledgeChunk 表
+// ═══════════════════════════════════════════════════════════════
+enum IngestionJobStatus {
+  queued
+  fetching
+  parsing
+  chunking
+  embedding
+  done
+  failed
+}
+
+model IngestionJob {
+  id             String             @id @default(uuid()) @db.Uuid
+  tenantId       String             @map("tenant_id") @db.Uuid
+  userId         String?            @map("user_id") @db.Uuid
+  source         String // pdf_upload / url / html_paste / docx_upload
+  uri            String? // S3 key / URL
+  title          String?
+  tags           String[]
+  status         IngestionJobStatus @default(queued)
+  // 完成后关联到的 KnowledgeDoc
+  resultDocId    String?            @map("result_doc_id") @db.Uuid
+  progressPhase  String?            @map("progress_phase") // "downloaded 12MB" / "extracted 45 pages" 等
+  progressPct    Int                @default(0) @map("progress_pct")
+  errorMessage   String?            @map("error_message") @db.Text
+  bytesProcessed BigInt?            @map("bytes_processed")
+  attempt        Int                @default(0)
+  createdAt      DateTime           @default(now()) @map("created_at")
+  startedAt      DateTime?          @map("started_at")
+  finishedAt     DateTime?          @map("finished_at")
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([status, createdAt])
+  @@map("ingestion_jobs")
+}
+
+// Tool invocation rationale —— 抓 LLM 在 tool_use 之前输出的文字（"思考过程"）。
+// 让 admin / 用户能看到"为啥 agent 调了这个工具"，debug / 信任建立 / 产品迭代信号。
+model ToolInvocationRationale {
+  id              BigInt   @id @default(autoincrement())
+  tenantId        String?  @map("tenant_id") @db.Uuid
+  conversationId  String   @map("conversation_id") @db.Uuid
+  messageId       String?  @map("message_id")
+  toolUseId       String   @map("tool_use_id")
+  toolName        String   @map("tool_name")
+  // tool_use 块出现前 LLM 已生成的文字（同 turn）—— 这就是它的"想法"
+  rationale       String   @db.Text
+  toolInputDigest String?  @map("tool_input_digest") // 简短摘要 input，便于查询
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@unique([conversationId, toolUseId])
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([toolName, createdAt(sort: Desc)])
+  @@map("tool_invocation_rationales")
+}
+
+// Prompt registry: 版本化的 system prompt，支持 canary rollout（FNV-1a hash bucketing）.
+//
+// 哲学: prompt 不该是硬编码字符串。它应该像代码一样有版本、有发布过程、有 rollback、有 A/B。
+//
+// 用法:
+//   - 一个 key = 一个 prompt 用途 (例: "agent_system" / "planner" / "reflexion_judge")
+//   - 同 key 多个 version，status = active (生产用) / canary (灰度) / archived (历史保留)
+//   - canaryPct 0..100 控制 canary 流量比例
+//   - PromptService.resolve(key, subject) 返回当前该 subject 应该用的 version 内容
+enum PromptStatus {
+  active
+  canary
+  archived
+}
+
+model PromptVersion {
+  id          String       @id @default(uuid()) @db.Uuid
+  key         String // 例 "agent_system"
+  version     Int // 自增；同 key 不同 version
+  status      PromptStatus @default(archived)
+  body        String       @db.Text
+  description String?
+  // canary 灰度百分比：仅当 status=canary 时有效，0..100
+  canaryPct   Int          @default(0) @map("canary_pct")
+  createdBy   String?      @map("created_by") @db.Uuid
+  createdAt   DateTime     @default(now()) @map("created_at")
+
+  @@unique([key, version])
+  @@index([key, status])
+  @@map("prompt_versions")
+}
+
+model KnowledgeChunk {
+  id              String   @id @default(uuid()) @db.Uuid
+  docId           String   @map("doc_id") @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  // 在原文里的位置（0-based char offset），返回结果时拼"来自原文 X 段"
+  ordinal         Int
+  text            String   @db.Text
+  // 256-dim float[] —— 生产切 pgvector 时改 Unsupported("vector(256)") 0 代码改
+  embedding       Float[]
+  // 当 embedding 是用 HyDE 假想答案生成的，存一份原始文本 embedding 备查
+  textEmbedding   Float[]  @default([]) @map("text_embedding")
+  // 用于跨对话 reranker 学习: 该 chunk 历史被 LLM 标"relevant" 的次数 / 总召回数
+  relevantHits    Int      @default(0) @map("relevant_hits")
+  totalRetrievals Int      @default(0) @map("total_retrievals")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  doc KnowledgeDoc @relation(fields: [docId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([docId, ordinal])
+  @@map("knowledge_chunks")
+}
+
+// Memory consolidation 黑名单 —— 用户主动拒绝某 key 后下次 consolidation 自动跳过。
+// 比 UserMemory 维度更细：用户可以"不存这个 key"也"不要再问我这个 key"。
+model MemoryBlacklist {
+  tenantId  String    @map("tenant_id") @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  key       String
+  reason    String?
+  // 该黑名单条目命中过几次（每次 consolidation 拦截一次 candidate 就 +1）。
+  // 信号: 这个 key 命中很多 = 后端 extractor 一直想存它但用户不要 → 调整 system prompt
+  hitCount  Int       @default(0) @map("hit_count")
+  lastHitAt DateTime? @map("last_hit_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@id([tenantId, userId, key])
+  @@index([tenantId, userId])
+  @@index([hitCount(sort: Desc)])
+  @@map("memory_blacklist")
+}
+
+// 观测到的工具调用链 —— Markov 链 (prev → next) 计数。runtime 用 top-K 给 Claude 当 system prompt 提示。
+// 比起静态 likelyFollowedBy，这反映真实使用模式（哪怕 listing_generate → memory_save 不在 def 里，
+// 如果用户实际经常这么用，hint 也会浮现）。
+// prevTool = '__START__' 代表对话第一个工具。
+model ToolChainStat {
+  prevTool   String   @map("prev_tool")
+  nextTool   String   @map("next_tool")
+  count      Int      @default(0)
+  lastSeenAt DateTime @default(now()) @map("last_seen_at")
+
+  @@id([prevTool, nextTool])
+  @@index([prevTool, count(sort: Desc)])
+  @@map("tool_chain_stats")
+}
+
+// Exposure log: 每次 evaluate 都记录（采样后），用于 A/B 对照 conversion 分析。
+model FeatureFlagExposure {
+  id        BigInt   @id @default(autoincrement())
+  flagId    String   @map("flag_id") @db.Uuid
+  tenantId  String?  @map("tenant_id") @db.Uuid
+  userId    String?  @map("user_id") @db.Uuid
+  variant   String
+  // optional client-side context for slicing (browser, device, ab cohort, etc.)
+  context   Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  flag FeatureFlag @relation(fields: [flagId], references: [id], onDelete: Cascade)
+
+  @@index([flagId, createdAt(sort: Desc)])
+  @@index([flagId, variant])
+  @@map("feature_flag_exposures")
+}
+
+// Event-sourced billing ledger. Authoritative log of every money/credit-bearing fact.
+// Balances are projections — they can always be rebuilt by replaying events.
+// Append-only: never UPDATE/DELETE these rows in app code (rely on RDS PITR for rollback).
+model BillingEvent {
+  // monotonically increasing sequence — primary key + replay order
+  seq            BigInt   @id @default(autoincrement())
+  tenantId       String   @map("tenant_id") @db.Uuid
+  // credit_grant | credit_consume | credit_hold | credit_release | invoice_issued | invoice_paid | refund | adjustment
+  type           String
+  // money-side delta in cents (positive = revenue, negative = refund). Null for credit-only events.
+  amountCents    Int?     @map("amount_cents")
+  // credit-side delta (positive = grant, negative = consume).
+  creditsDelta   Int?     @map("credits_delta")
+  // free-form structured payload (sku, plan, jobId, referenceId)
+  payload        Json     @default("{}")
+  // Idempotency: callers pass a stable key; duplicates rejected via unique index.
+  idempotencyKey String?  @map("idempotency_key")
+  // Audit: who/what caused this event.
+  actorUserId    String?  @map("actor_user_id") @db.Uuid
+  source         String   @default("system")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, seq])
+  @@index([tenantId, type, createdAt(sort: Desc)])
+  @@map("billing_events")
+}
+
+// Projected balance snapshot — fast read path; rebuilt by BillingProjector.
+model BillingBalance {
+  tenantId       String   @id @map("tenant_id") @db.Uuid
+  creditsBalance Int      @default(0) @map("credits_balance")
+  // sum of all positive money events (lifetime revenue in cents)
+  lifetimeCents  BigInt   @default(0) @map("lifetime_cents")
+  // seq of the last event applied to this projection
+  lastSeq        BigInt   @default(0) @map("last_seq")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@map("billing_balances")
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Stripe 订阅计费 —— plan catalog / customer / subscription / invoice / 事件去重
+// ═══════════════════════════════════════════════════════════════
+enum StripeSubStatus {
+  trialing
+  active
+  past_due
+  canceled
+  incomplete
+  incomplete_expired
+  unpaid
+  paused
+}
+
+enum InvoiceStatus {
+  draft
+  open
+  paid
+  void
+  uncollectible
+}
+
+// 平台定义的可订阅套餐（映射到 Stripe Price）
+model BillingPlan {
+  id              String   @id @default(uuid()) @db.Uuid
+  code            String   @unique // free / basic / pro / team / enterprise
+  name            String
+  description     String?
+  stripePriceId   String?  @map("stripe_price_id")
+  stripeProductId String?  @map("stripe_product_id")
+  // 月费 / 年费（分）
+  monthlyCents    Int      @map("monthly_cents")
+  yearlyCents     Int?     @map("yearly_cents")
+  // 每月赠送 credits
+  monthlyCredits  Int      @default(0) @map("monthly_credits")
+  // 限额 JSON: { seats, dailyImageGen, monthlyAgentRuns, ... }
+  limits          Json     @default("{}")
+  // 排序 / 是否上架
+  sortOrder       Int      @default(0) @map("sort_order")
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  subscriptions StripeSubscription[]
+
+  @@index([active, sortOrder])
+  @@map("billing_plans")
+}
+
+// 一个 tenant ↔ 一个 Stripe customer
+model StripeCustomer {
+  id                   String   @id @default(uuid()) @db.Uuid
+  tenantId             String   @unique @map("tenant_id") @db.Uuid
+  stripeCustomerId     String   @unique @map("stripe_customer_id")
+  email                String?
+  defaultPaymentMethod String?  @map("default_payment_method")
+  // 账单地址等元信息
+  billingDetails       Json?    @map("billing_details")
+  delinquent           Boolean  @default(false)
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  subscriptions StripeSubscription[]
+  invoices      StripeInvoice[]
+
+  @@map("stripe_customers")
+}
+
+model StripeSubscription {
+  id                   String          @id @default(uuid()) @db.Uuid
+  tenantId             String          @map("tenant_id") @db.Uuid
+  customerId           String          @map("customer_id") @db.Uuid
+  planId               String          @map("plan_id") @db.Uuid
+  stripeSubscriptionId String          @unique @map("stripe_subscription_id")
+  status               StripeSubStatus
+  // monthly / yearly
+  interval             String          @default("monthly")
+  quantity             Int             @default(1) // seats
+  currentPeriodStart   DateTime        @map("current_period_start")
+  currentPeriodEnd     DateTime        @map("current_period_end")
+  cancelAtPeriodEnd    Boolean         @default(false) @map("cancel_at_period_end")
+  canceledAt           DateTime?       @map("canceled_at")
+  trialEnd             DateTime?       @map("trial_end")
+  createdAt            DateTime        @default(now()) @map("created_at")
+  updatedAt            DateTime        @updatedAt @map("updated_at")
+
+  customer StripeCustomer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  plan     BillingPlan    @relation(fields: [planId], references: [id])
+
+  @@index([tenantId, status])
+  @@map("stripe_subscriptions")
+}
+
+model StripeInvoice {
+  id               String        @id @default(uuid()) @db.Uuid
+  tenantId         String        @map("tenant_id") @db.Uuid
+  customerId       String        @map("customer_id") @db.Uuid
+  stripeInvoiceId  String        @unique @map("stripe_invoice_id")
+  number           String?
+  status           InvoiceStatus
+  amountDueCents   Int           @map("amount_due_cents")
+  amountPaidCents  Int           @default(0) @map("amount_paid_cents")
+  currency         String        @default("usd")
+  hostedInvoiceUrl String?       @map("hosted_invoice_url") @db.Text
+  invoicePdf       String?       @map("invoice_pdf") @db.Text
+  periodStart      DateTime?     @map("period_start")
+  periodEnd        DateTime?     @map("period_end")
+  paidAt           DateTime?     @map("paid_at")
+  createdAt        DateTime      @default(now()) @map("created_at")
+
+  customer StripeCustomer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([status])
+  @@map("stripe_invoices")
+}
+
+// Stripe webhook 事件去重 —— event.id 唯一，重投不重复处理
+model StripeWebhookEvent {
+  stripeEventId String    @id @map("stripe_event_id")
+  type          String
+  processed     Boolean   @default(false)
+  payload       Json
+  error         String?   @db.Text
+  receivedAt    DateTime  @default(now()) @map("received_at")
+  processedAt   DateTime? @map("processed_at")
+
+  @@index([type, receivedAt(sort: Desc)])
+  @@index([processed])
+  @@map("stripe_webhook_events")
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Email 营销活动 —— contacts / segments / templates / campaigns / sends / events
+// 给卖家给自己的买家发邮件（newsletter / 促销 / 评价邀请）。
+// ═══════════════════════════════════════════════════════════════
+model EmailContact {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  email          String
+  firstName      String?   @map("first_name")
+  lastName       String?   @map("last_name")
+  // 标签 + 自定义属性（country / lifetime_value / last_order_date）
+  tags           String[]
+  attributes     Json      @default("{}")
+  subscribed     Boolean   @default(true)
+  unsubscribedAt DateTime? @map("unsubscribed_at")
+  bounced        Boolean   @default(false)
+  source         String? // import / amazon_order / manual / signup
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  sends EmailSend[]
+
+  @@unique([tenantId, email])
+  @@index([tenantId, subscribed])
+  @@index([tenantId, tags])
+  @@map("email_contacts")
+}
+
+// 动态分群: filter JSON 表达式（tags includes / attribute 比较）
+model EmailSegment {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  name        String
+  description String?
+  // { all: [{field, op, value}], any: [...] }
+  filter      Json      @default("{}")
+  // 缓存的匹配数 + 最后计算时间
+  cachedCount Int?      @map("cached_count")
+  cachedAt    DateTime? @map("cached_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@index([tenantId])
+  @@map("email_segments")
+}
+
+model EmailTemplate {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  name      String
+  subject   String
+  // HTML body with {{firstName}} / {{unsubscribeUrl}} 变量
+  bodyHtml  String   @map("body_html") @db.Text
+  bodyText  String?  @map("body_text") @db.Text
+  // 预设变量默认值
+  defaults  Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  campaigns EmailCampaign[]
+
+  @@index([tenantId])
+  @@map("email_templates")
+}
+
+enum CampaignStatus {
+  draft
+  scheduled
+  sending
+  sent
+  paused
+  failed
+}
+
+model EmailCampaign {
+  id               String         @id @default(uuid()) @db.Uuid
+  tenantId         String         @map("tenant_id") @db.Uuid
+  name             String
+  templateId       String?        @map("template_id") @db.Uuid
+  segmentId        String?        @map("segment_id") @db.Uuid
+  subject          String
+  fromName         String?        @map("from_name")
+  fromEmail        String?        @map("from_email")
+  status           CampaignStatus @default(draft)
+  scheduledAt      DateTime?      @map("scheduled_at")
+  // 统计 (sends 完成后聚合)
+  totalRecipients  Int            @default(0) @map("total_recipients")
+  sentCount        Int            @default(0) @map("sent_count")
+  deliveredCount   Int            @default(0) @map("delivered_count")
+  openCount        Int            @default(0) @map("open_count")
+  clickCount       Int            @default(0) @map("click_count")
+  bounceCount      Int            @default(0) @map("bounce_count")
+  unsubscribeCount Int            @default(0) @map("unsubscribe_count")
+  startedAt        DateTime?      @map("started_at")
+  completedAt      DateTime?      @map("completed_at")
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+
+  template EmailTemplate? @relation(fields: [templateId], references: [id])
+  sends    EmailSend[]
+
+  @@index([tenantId, status, scheduledAt])
+  @@map("email_campaigns")
+}
+
+enum SendStatus {
+  queued
+  sent
+  delivered
+  opened
+  clicked
+  bounced
+  failed
+  unsubscribed
+}
+
+model EmailSend {
+  id                String     @id @default(uuid()) @db.Uuid
+  campaignId        String     @map("campaign_id") @db.Uuid
+  contactId         String     @map("contact_id") @db.Uuid
+  tenantId          String     @map("tenant_id") @db.Uuid
+  toEmail           String     @map("to_email")
+  status            SendStatus @default(queued)
+  // tracking pixel + link click token
+  trackingId        String     @unique @map("tracking_id")
+  providerMessageId String?    @map("provider_message_id")
+  errorMessage      String?    @map("error_message")
+  sentAt            DateTime?  @map("sent_at")
+  openedAt          DateTime?  @map("opened_at")
+  clickedAt         DateTime?  @map("clicked_at")
+  openCount         Int        @default(0) @map("open_count")
+  clickCount        Int        @default(0) @map("click_count")
+  createdAt         DateTime   @default(now()) @map("created_at")
+
+  campaign EmailCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  contact  EmailContact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId, status])
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("email_sends")
+}
+
+// ═══════════════════════════════════════════════════════════════
+// CRM + 站内通知
+// ═══════════════════════════════════════════════════════════════
+enum NotificationKind {
+  info
+  success
+  warning
+  error
+  campaign
+  workflow
+  billing
+  system
+}
+
+model Notification {
+  id        BigInt           @id @default(autoincrement())
+  tenantId  String           @map("tenant_id") @db.Uuid
+  userId    String?          @map("user_id") @db.Uuid
+  kind      NotificationKind @default(info)
+  title     String
+  body      String?          @db.Text
+  // 可选跳转链接
+  actionUrl String?          @map("action_url")
+  read      Boolean          @default(false)
+  readAt    DateTime?        @map("read_at")
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  @@index([tenantId, userId, read, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+// 用户通知偏好
+model NotificationPreference {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  // { workflow_failed: {inApp: true, email: false}, billing: {...}, ... }
+  channels    Json     @default("{}")
+  // 免打扰时段 (UTC hour) 例 { start: 22, end: 8 }
+  quietHours  Json?    @map("quiet_hours")
+  emailDigest String   @default("daily") @map("email_digest") // off / daily / weekly
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@unique([tenantId, userId])
+  @@map("notification_preferences")
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 多渠道 Listing 发布管线 —— 一份商品 → 适配各平台格式 → 异步发布 → 状态回写
+// ═══════════════════════════════════════════════════════════════
+enum PublishChannel {
+  amazon
+  shopify
+  tiktok
+  ebay
+  walmart
+}
+
+enum PublishStatus {
+  draft
+  validating
+  queued
+  publishing
+  published
+  failed
+  partial
+}
+
+// 一个 master product（渠道无关的标准化商品）
+model PublishProduct {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  userId       String?  @map("user_id") @db.Uuid
+  sku          String
+  title        String
+  description  String   @db.Text
+  bulletPoints String[] @map("bullet_points")
+  priceCents   Int      @map("price_cents")
+  currency     String   @default("USD")
+  quantity     Int      @default(0)
+  brand        String?
+  category     String?
+  // 图片 asset URLs
+  images       String[]
+  // 渠道无关的属性 { color, size, material, ... }
+  attributes   Json     @default("{}")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  targets PublishTarget[]
+
+  @@unique([tenantId, sku])
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("publish_products")
+}
+
+// 一个 product → 一个 channel 的发布目标 + 状态
+model PublishTarget {
+  id               String         @id @default(uuid()) @db.Uuid
+  productId        String         @map("product_id") @db.Uuid
+  tenantId         String         @map("tenant_id") @db.Uuid
+  channel          PublishChannel
+  status           PublishStatus  @default(draft)
+  // 适配后的渠道 payload（validate 阶段生成）
+  channelPayload   Json?          @map("channel_payload")
+  // 平台返回的 listing id / url
+  externalId       String?        @map("external_id")
+  externalUrl      String?        @map("external_url") @db.Text
+  // validate 阶段产生的错误/警告
+  validationErrors String[]       @map("validation_errors")
+  publishError     String?        @map("publish_error") @db.Text
+  attempts         Int            @default(0)
+  publishedAt      DateTime?      @map("published_at")
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+
+  product PublishProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, channel])
+  @@index([tenantId, status])
+  @@index([status, channel])
+  @@map("publish_targets")
+}
+
+// ═══════════════════════════════════════════════════════════════
+// SOC2 / GDPR 合规 —— DSAR 请求 / 访问审计 / 数据保留策略 / 同意记录
+// ═══════════════════════════════════════════════════════════════
+enum ComplianceDsarType {
+  export // 数据可携带权：导出全部个人数据
+  delete // 被遗忘权：删除/匿名化
+  rectify // 更正权
+}
+
+enum ComplianceDsarStatus {
+  received
+  verifying
+  processing
+  completed
+  rejected
+}
+
+model ComplianceDsarRequest {
+  id              String               @id @default(uuid()) @db.Uuid
+  tenantId        String               @map("tenant_id") @db.Uuid
+  // 请求主体（可能是 user 或外部 data subject）
+  subjectEmail    String               @map("subject_email")
+  subjectUserId   String?              @map("subject_user_id") @db.Uuid
+  type            ComplianceDsarType
+  status          ComplianceDsarStatus @default(received)
+  // 处理结果 / 导出文件 S3 key
+  resultUri       String?              @map("result_uri") @db.Text
+  // 受影响的表 + 行数统计
+  affectedSummary Json?                @map("affected_summary")
+  reason          String?              @db.Text
+  // 法定 30 天期限
+  dueAt           DateTime             @map("due_at")
+  requestedBy     String?              @map("requested_by") @db.Uuid
+  completedAt     DateTime?            @map("completed_at")
+  createdAt       DateTime             @default(now()) @map("created_at")
+
+  @@index([tenantId, status, createdAt(sort: Desc)])
+  @@index([status, dueAt])
+  @@map("compliance_dsar_requests")
+}
+
+// 敏感数据访问审计 —— 谁在什么时候访问了哪些个人数据
+model AccessAuditLog {
+  id           BigInt   @id @default(autoincrement())
+  tenantId     String   @map("tenant_id") @db.Uuid
+  actorUserId  String?  @map("actor_user_id") @db.Uuid
+  actorEmail   String?  @map("actor_email")
+  // 访问的资源类型 + id (contact / order / customer ...)
+  resourceType String   @map("resource_type")
+  resourceId   String?  @map("resource_id")
+  // read / export / update / delete
+  action       String
+  // 访问理由（部分合规要求记录）
+  purpose      String?
+  ip           String?
+  userAgent    String?  @map("user_agent")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([resourceType, resourceId])
+  @@index([actorUserId, createdAt(sort: Desc)])
+  @@map("access_audit_logs")
+}
+
+// 数据保留策略 —— 每类数据保留多久，cron 按此清理
+model RetentionPolicy {
+  id               String    @id @default(uuid()) @db.Uuid
+  tenantId         String?   @map("tenant_id") @db.Uuid // null = 平台默认
+  dataType         String    @map("data_type") // conversations / email_sends / access_logs / model_usage ...
+  retentionDays    Int       @map("retention_days")
+  enabled          Boolean   @default(true)
+  lastRunAt        DateTime? @map("last_run_at")
+  lastDeletedCount Int?      @map("last_deleted_count")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  @@unique([tenantId, dataType])
+  @@index([enabled])
+  @@map("retention_policies")
+}
+
+// 用户同意记录 —— GDPR/CCPA 需证明用户同意过条款
+model ConsentRecord {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  userId      String?  @map("user_id") @db.Uuid
+  email       String?
+  // marketing / data_processing / cookies / terms
+  consentType String   @map("consent_type")
+  granted     Boolean
+  version     String // 条款版本
+  ip          String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([tenantId, consentType, createdAt(sort: Desc)])
+  @@map("consent_records")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Prompt Engineering Lab —— 少样本示例池 + 自动 prompt 优化
+// ─────────────────────────────────────────────────────────────
+
+// 少样本示例池 —— 一组可被 FewShotSelector 动态检索的 demonstration
+model FewShotPool {
+  id          String           @id @default(uuid()) @db.Uuid
+  tenantId    String           @map("tenant_id") @db.Uuid
+  name        String
+  description String?
+  // 该池服务的 prompt key（可选，便于关联）
+  promptKey   String?          @map("prompt_key")
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+  examples    FewShotExample[]
+
+  @@unique([tenantId, name])
+  @@map("few_shot_pools")
+}
+
+model FewShotExample {
+  id        String      @id @default(uuid()) @db.Uuid
+  poolId    String      @map("pool_id") @db.Uuid
+  pool      FewShotPool @relation(fields: [poolId], references: [id], onDelete: Cascade)
+  input     String      @db.Text
+  output    String      @db.Text
+  tags      String[]    @default([])
+  // 预计算 embedding（L2 归一化向量），避免每次检索重算
+  embedding Json?
+  // 人工质量分（可用于过滤低质例子）
+  quality   Float?
+  createdAt DateTime    @default(now()) @map("created_at")
+
+  @@index([poolId])
+  @@map("few_shot_examples")
+}
+
+// 一次自动 prompt 优化运行的记录
+model PromptOptimizationRun {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  // 关联的 prompt key（优化目标）
+  promptKey     String?  @map("prompt_key")
+  basePrompt    String   @map("base_prompt") @db.Text
+  winnerPrompt  String   @map("winner_prompt") @db.Text
+  baselineScore Float    @map("baseline_score")
+  winnerScore   Float    @map("winner_score")
+  improvement   Float
+  caseCount     Int      @map("case_count")
+  // 完整 leaderboard + 每用例分数
+  report        Json
+  createdBy     String?  @map("created_by") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([promptKey])
+  @@map("prompt_optimization_runs")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Guardrails —— 输出护栏 policy + 违规审计
+// ─────────────────────────────────────────────────────────────
+
+// 一条命名的 guardrail policy（每个 guard → action 映射存 JSON）
+model GuardrailPolicy {
+  id              String               @id @default(uuid()) @db.Uuid
+  tenantId        String               @map("tenant_id") @db.Uuid
+  name            String
+  description     String?
+  // { pii_leak: 'redact', toxicity: 'block', ... }
+  guards          Json
+  // 业务词表（注入 GuardContext）
+  bannedPhrases   String[]             @default([]) @map("banned_phrases")
+  competitorNames String[]             @default([]) @map("competitor_names")
+  isDefault       Boolean              @default(false) @map("is_default")
+  enabled         Boolean              @default(true)
+  createdAt       DateTime             @default(now()) @map("created_at")
+  updatedAt       DateTime             @updatedAt @map("updated_at")
+  violations      GuardrailViolation[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId, isDefault])
+  @@map("guardrail_policies")
+}
+
+// 一次护栏命中的审计记录（用于合规追溯 + 误报调参）
+model GuardrailViolation {
+  id         String           @id @default(uuid()) @db.Uuid
+  tenantId   String           @map("tenant_id") @db.Uuid
+  policyId   String?          @map("policy_id") @db.Uuid
+  policy     GuardrailPolicy? @relation(fields: [policyId], references: [id], onDelete: SetNull)
+  // 触发来源：chat / listing / email / api ...
+  source     String           @default("api")
+  // 最终动作
+  action     String // allow / redact / block
+  riskScore  Float            @map("risk_score")
+  blockedBy  String[]         @default([]) @map("blocked_by")
+  // 命中明细 [{guard, code, message, severity, action}]
+  violations Json
+  // 触发文本摘要（前 200 字，已脱敏）
+  textSample String?          @map("text_sample") @db.Text
+  userId     String?          @map("user_id") @db.Uuid
+  createdAt  DateTime         @default(now()) @map("created_at")
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([tenantId, action])
+  @@map("guardrail_violations")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Semantic Cache —— LLM 响应语义缓存（持久化层）
+// ─────────────────────────────────────────────────────────────
+model SemanticCacheEntry {
+  id        String    @id @default(uuid()) @db.Uuid
+  tenantId  String?   @map("tenant_id") @db.Uuid
+  // tenant:purpose:model:temp 组合键
+  namespace String
+  // 归一化 query 的 sha256（精确命中键）
+  queryHash String    @map("query_hash")
+  // 归一化后的 query 原文（截断 1000 字，调试/审计用）
+  queryNorm String    @map("query_norm") @db.Text
+  response  String    @db.Text
+  // L2 归一化 embedding（语义召回用）
+  embedding Json
+  model     String?
+  hits      Int       @default(0)
+  expiresAt DateTime  @map("expires_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+  lastHitAt DateTime? @map("last_hit_at")
+
+  @@unique([namespace, queryHash])
+  @@index([namespace])
+  @@index([expiresAt])
+  @@map("semantic_cache_entries")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Keyword Intel —— 关键词情报（reverse ASIN / cluster / 排名追踪）
+// ─────────────────────────────────────────────────────────────
+
+model KeywordTerm {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  term         String
+  marketplace  String
+  searchVolume Int?     @map("search_volume")
+  cpcCents     Int?     @map("cpc_cents")
+  competition  Float?
+  intent       String?
+  clusterId    String?  @map("cluster_id") @db.Uuid
+  embedding    Bytes?
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  tenant    Tenant                @relation(fields: [tenantId], references: [id])
+  cluster   KeywordCluster?       @relation(fields: [clusterId], references: [id])
+  snapshots KeywordRankSnapshot[]
+
+  @@unique([tenantId, term, marketplace], name: "tenantId_term_marketplace")
+  @@index([tenantId, marketplace])
+  @@index([tenantId, clusterId])
+  @@map("keyword_terms")
+}
+
+model KeywordCluster {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  label     String
+  theme     String
+  narrative String?  @db.Text
+  termCount Int      @default(0) @map("term_count")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  tenant Tenant        @relation(fields: [tenantId], references: [id])
+  terms  KeywordTerm[]
+
+  @@index([tenantId])
+  @@map("keyword_clusters")
+}
+
+model KeywordTracker {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  asin           String
+  marketplace    String
+  keywordTermIds Json     @map("keyword_term_ids")
+  frequency      String   @default("daily")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  tenant    Tenant                @relation(fields: [tenantId], references: [id])
+  snapshots KeywordRankSnapshot[]
+
+  @@index([tenantId, asin])
+  @@map("keyword_trackers")
+}
+
+model KeywordRankSnapshot {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  trackerId     String   @map("tracker_id") @db.Uuid
+  keywordTermId String   @map("keyword_term_id") @db.Uuid
+  rank          Int?
+  page          Int?
+  isOrganic     Boolean  @default(true) @map("is_organic")
+  isSponsored   Boolean  @default(false) @map("is_sponsored")
+  takenAt       DateTime @default(now()) @map("taken_at")
+
+  tracker     KeywordTracker @relation(fields: [trackerId], references: [id])
+  keywordTerm KeywordTerm    @relation(fields: [keywordTermId], references: [id])
+
+  @@index([tenantId, trackerId, takenAt])
+  @@index([keywordTermId, takenAt])
+  @@map("keyword_rank_snapshots")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Review Mining —— 评论挖掘（review / theme / report）
+// ─────────────────────────────────────────────────────────────
+
+model Review {
+  id               String   @id @default(uuid()) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  asin             String
+  marketplace      String
+  rating           Int
+  title            String?
+  body             String   @db.Text
+  reviewerId       String?  @map("reviewer_id")
+  verifiedPurchase Boolean  @default(false) @map("verified_purchase")
+  helpfulVotes     Int?     @map("helpful_votes")
+  postedAt         DateTime @map("posted_at")
+  sentiment        String?
+  emotion          String?
+  embedding        Bytes?
+  fetchedAt        DateTime @default(now()) @map("fetched_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, asin, postedAt(sort: Desc)])
+  @@index([tenantId, asin, sentiment])
+  @@map("reviews")
+}
+
+model ReviewTheme {
+  id                String   @id @default(uuid()) @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  asin              String
+  label             String
+  kind              String
+  supportCount      Int      @default(0) @map("support_count")
+  exemplarReviewIds Json     @map("exemplar_review_ids")
+  summary           String   @db.Text
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, asin, kind])
+  @@map("review_themes")
+}
+
+model ReviewThemeReport {
+  id               String   @id @default(uuid()) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  asin             String
+  marketplace      String
+  themeIds         Json     @map("theme_ids")
+  overallSentiment String   @map("overall_sentiment")
+  narrative        String   @db.Text
+  generatedAt      DateTime @default(now()) @map("generated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, asin, generatedAt(sort: Desc)])
+  @@map("review_theme_reports")
+}
+
+// ─────────────────────────────────────────────────────────────
+// PPC Autopilot —— PPC 自动驾驶（目标 / 决策）
+// ─────────────────────────────────────────────────────────────
+
+enum PpcObjective {
+  acos
+  tos
+  sales
+}
+
+enum PpcGoalStatus {
+  active
+  paused
+  archived
+}
+
+enum PpcDecisionAction {
+  bidUp
+  bidDown
+  pauseKeyword
+  addNegative
+  dayparting
+}
+
+enum PpcDecisionRiskTier {
+  low
+  med
+  high
+}
+
+enum PpcDecisionStatus {
+  pending
+  approved
+  applied
+  rejected
+}
+
+model PpcGoal {
+  id         String        @id @default(uuid()) @db.Uuid
+  tenantId   String        @map("tenant_id") @db.Uuid
+  campaignId String        @map("campaign_id") @db.Uuid
+  objective  PpcObjective
+  target     Float
+  guardrails Json          @default("{}")
+  status     PpcGoalStatus @default(active)
+  lastRunAt  DateTime?     @map("last_run_at")
+  createdAt  DateTime      @default(now()) @map("created_at")
+  updatedAt  DateTime      @updatedAt @map("updated_at")
+
+  tenant    Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  decisions PpcDecision[]
+
+  @@index([tenantId, status])
+  @@index([campaignId])
+  @@map("ppc_goals")
+}
+
+model PpcDecision {
+  id               String              @id @default(uuid()) @db.Uuid
+  tenantId         String              @map("tenant_id") @db.Uuid
+  goalId           String              @map("goal_id") @db.Uuid
+  action           PpcDecisionAction
+  targetEntityType String              @map("target_entity_type")
+  targetEntityId   String              @map("target_entity_id")
+  deltaJson        Json                @default("{}") @map("delta_json")
+  predictedImpact  Json                @default("{}") @map("predicted_impact")
+  rationale        String              @db.Text
+  riskTier         PpcDecisionRiskTier
+  status           PpcDecisionStatus   @default(pending)
+  appliedAt        DateTime?           @map("applied_at")
+  createdAt        DateTime            @default(now()) @map("created_at")
+
+  goal   PpcGoal @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status, createdAt])
+  @@index([goalId, createdAt])
+  @@map("ppc_decisions")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Opportunity Finder —— 选品发现（scan / niche / brief）
+// ─────────────────────────────────────────────────────────────
+
+enum OpportunityScanStatus {
+  queued
+  running
+  done
+  failed
+}
+
+model OpportunityScan {
+  id          String                @id @default(uuid()) @db.Uuid
+  tenantId    String                @map("tenant_id") @db.Uuid
+  userId      String                @map("user_id") @db.Uuid
+  seedQuery   String?               @map("seed_query")
+  category    String?
+  marketplace String
+  filters     Json                  @default("{}")
+  status      OpportunityScanStatus @default(queued)
+  startedAt   DateTime?             @map("started_at")
+  finishedAt  DateTime?             @map("finished_at")
+  createdAt   DateTime              @default(now()) @map("created_at")
+
+  tenant    Tenant             @relation(fields: [tenantId], references: [id])
+  snapshots AsinSnapshot[]
+  niches    OpportunityNiche[]
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([tenantId, status])
+  @@map("opportunity_scans")
+}
+
+model AsinSnapshot {
+  id                    String   @id @default(uuid()) @db.Uuid
+  tenantId              String   @map("tenant_id") @db.Uuid
+  scanId                String   @map("scan_id") @db.Uuid
+  asin                  String
+  title                 String
+  bsr                   Int?
+  priceCents            Int?     @map("price_cents")
+  reviewCount           Int?     @map("review_count")
+  rating                Float?
+  estimatedRevenueCents Int?     @map("estimated_revenue_cents")
+  takenAt               DateTime @default(now()) @map("taken_at")
+
+  tenant Tenant          @relation(fields: [tenantId], references: [id])
+  scan   OpportunityScan @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, asin])
+  @@index([scanId])
+  @@map("asin_snapshots")
+}
+
+model OpportunityNiche {
+  id               String   @id @default(uuid()) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  scanId           String   @map("scan_id") @db.Uuid
+  label            String
+  asinIds          Json     @map("asin_ids")
+  scoreOverall     Float    @map("score_overall")
+  scoreDemand      Float    @map("score_demand")
+  scoreCompetition Float    @map("score_competition")
+  scoreSeasonality Float    @map("score_seasonality")
+  scoreBarrier     Float    @map("score_barrier")
+  rationale        String   @db.Text
+  // Agentic-pipeline audit fields (added 2026-05-30 — see migration add_niche_audit_fields).
+  //   scoreBreakdown  : per-axis structured score detail incl. per-axis rationale,
+  //                     six-axis raw values (demand/competition/margin/trend/seasonality/barrier),
+  //                     forecast object, and any reflection caveats
+  //   confidence      : 0..1 confidence in the niche estimate (sample-size + variance based)
+  //   reasoning       : long-form reflection-stage critique appended after the initial rationale
+  scoreBreakdown   Json?    @map("score_breakdown")
+  confidence       Float?
+  reasoning        String?  @db.Text
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  tenant         Tenant                     @relation(fields: [tenantId], references: [id])
+  scan           OpportunityScan            @relation(fields: [scanId], references: [id], onDelete: Cascade)
+  briefs         OpportunityBrief[]
+  watchlistItems OpportunityWatchlistItem[]
+  scoreSnapshots NicheScoreSnapshot[]
+
+  @@index([tenantId, scoreOverall(sort: Desc)])
+  @@index([scanId])
+  @@map("opportunity_niches")
+}
+
+model OpportunityBrief {
+  id                   String   @id @default(uuid()) @db.Uuid
+  tenantId             String   @map("tenant_id") @db.Uuid
+  nicheId              String   @map("niche_id") @db.Uuid
+  avatar               Json
+  painPoints           Json     @map("pain_points")
+  competitorWeaknesses Json     @map("competitor_weaknesses")
+  recommendedUSPs      Json     @map("recommended_usps")
+  generatedAt          DateTime @default(now()) @map("generated_at")
+
+  tenant Tenant           @relation(fields: [tenantId], references: [id])
+  niche  OpportunityNiche @relation(fields: [nicheId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, nicheId])
+  @@map("opportunity_briefs")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Opportunity Finder — Watchlist / Score history / Compare sessions
+// ─────────────────────────────────────────────────────────────
+
+model OpportunityWatchlistItem {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  nicheId        String    @map("niche_id") @db.Uuid
+  addedAt        DateTime  @default(now()) @map("added_at")
+  note           String?   @db.Text
+  snoozeUntil    DateTime? @map("snooze_until")
+  lastNotifiedAt DateTime? @map("last_notified_at")
+  alertsEnabled  Boolean   @default(true) @map("alerts_enabled")
+
+  tenant Tenant           @relation(fields: [tenantId], references: [id])
+  niche  OpportunityNiche @relation(fields: [nicheId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, nicheId])
+  @@index([tenantId, addedAt(sort: Desc)])
+  @@map("opportunity_watchlist_items")
+}
+
+model NicheScoreSnapshot {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  nicheId     String   @map("niche_id") @db.Uuid
+  demand      Float
+  competition Float
+  margin      Float
+  trend       Float
+  seasonality Float
+  total       Float
+  snappedAt   DateTime @default(now()) @map("snapped_at")
+
+  tenant Tenant           @relation(fields: [tenantId], references: [id])
+  niche  OpportunityNiche @relation(fields: [nicheId], references: [id], onDelete: Cascade)
+
+  @@index([nicheId, snappedAt(sort: Desc)])
+  @@index([tenantId, snappedAt(sort: Desc)])
+  @@map("niche_score_snapshots")
+}
+
+model NicheCompareSession {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  nicheIds  Json     @map("niche_ids")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("niche_compare_sessions")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Profit Pulse —— 利润脉搏（SKU 成本 / 利润快照 / 异常）
+// ─────────────────────────────────────────────────────────────
+
+model SkuCostProfile {
+  id                 String   @id @default(uuid()) @db.Uuid
+  tenantId           String   @map("tenant_id") @db.Uuid
+  sku                String
+  unitCogsCents      Int      @map("unit_cogs_cents")
+  inboundCostCents   Int      @default(0) @map("inbound_cost_cents")
+  packagingCostCents Int      @default(0) @map("packaging_cost_cents")
+  otherCostCents     Int      @default(0) @map("other_cost_cents")
+  effectiveFrom      DateTime @default(now()) @map("effective_from")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, sku, effectiveFrom])
+  @@index([tenantId, sku])
+  @@map("sku_cost_profiles")
+}
+
+model SkuProfitSnapshot {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  sku             String
+  period          String // d | w | m
+  periodStart     DateTime @map("period_start")
+  periodEnd       DateTime @map("period_end")
+  unitsSold       Int      @default(0) @map("units_sold")
+  revenueCents    Int      @default(0) @map("revenue_cents")
+  cogsCents       Int      @default(0) @map("cogs_cents")
+  amazonFeesCents Int      @default(0) @map("amazon_fees_cents")
+  adSpendCents    Int      @default(0) @map("ad_spend_cents")
+  refundsCents    Int      @default(0) @map("refunds_cents")
+  netProfitCents  Int      @default(0) @map("net_profit_cents")
+  marginPct       Float    @default(0) @map("margin_pct")
+  acosPct         Float?   @map("acos_pct")
+  computedAt      DateTime @default(now()) @map("computed_at")
+
+  tenant    Tenant          @relation(fields: [tenantId], references: [id])
+  anomalies ProfitAnomaly[]
+
+  @@unique([tenantId, sku, period, periodStart])
+  @@index([tenantId, period, periodStart(sort: Desc)])
+  @@index([tenantId, sku, period, periodStart(sort: Desc)])
+  @@map("sku_profit_snapshots")
+}
+
+model ProfitAnomaly {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  sku        String
+  snapshotId String   @map("snapshot_id") @db.Uuid
+  dimension  String // margin | fees | adSpend | refunds
+  severity   String // low | med | high
+  zScore     Float    @map("z_score")
+  narrative  String?  @db.Text
+  status     String   @default("open") // open | acknowledged | resolved
+  detectedAt DateTime @default(now()) @map("detected_at")
+
+  tenant   Tenant            @relation(fields: [tenantId], references: [id])
+  snapshot SkuProfitSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, severity, detectedAt(sort: Desc)])
+  @@index([tenantId, sku, detectedAt(sort: Desc)])
+  @@index([snapshotId])
+  @@map("profit_anomalies")
+}
+
+model ListingDraft {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  asin            String?
+  marketplace     String
+  seedKeywords    Json     @map("seed_keywords")
+  productFeatures Json     @map("product_features")
+  brand           String?
+  category        String?
+  status          String   @default("draft")
+  listingId       String?  @map("listing_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([tenantId, status])
+  @@index([tenantId, asin])
+  @@map("listing_drafts")
+}
+
+model ListingAuditReport {
+  id               String   @id @default(uuid()) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  listingVersionId String   @map("listing_version_id") @db.Uuid
+  cosmoScore       Int      @map("cosmo_score")
+  sectionScores    Json     @map("section_scores")
+  missingKeywords  String[] @map("missing_keywords")
+  recommendations  Json
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([listingVersionId])
+  @@map("listing_audit_reports")
+}
+
+// Agent observability — run trace + tool span 全链路打点
+// 写入路径: AgentService.converse() 入口 openRun → 每个 tool_use 闭环 recordToolStart/End → 结束 closeRun
+// 失败 fail-safe: TraceRecorderService 内部 try/catch 不影响主流
+model AgentRunTrace {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  conversationId String    @map("conversation_id") @db.Uuid
+  messageId      String?   @map("message_id") @db.Uuid
+  model          String?
+  totalTokensIn  Int?      @map("total_tokens_in")
+  totalTokensOut Int?      @map("total_tokens_out")
+  totalCostUsd   Float?    @map("total_cost_usd")
+  durationMs     Int?      @map("duration_ms")
+  status         String    @default("running") // running / done / failed
+  startedAt      DateTime  @default(now()) @map("started_at")
+  endedAt        DateTime? @map("ended_at")
+  errorReason    String?   @map("error_reason")
+
+  spans ToolCallSpan[]
+
+  @@index([tenantId, startedAt(sort: Desc)])
+  @@index([tenantId, conversationId, startedAt(sort: Desc)])
+  @@index([tenantId, status])
+  @@map("agent_run_traces")
+}
+
+model ToolCallSpan {
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  runTraceId   String    @map("run_trace_id") @db.Uuid
+  toolName     String    @map("tool_name")
+  inputJson    Json?     @map("input_json")
+  outputJson   Json?     @map("output_json")
+  durationMs   Int?      @map("duration_ms")
+  costUsd      Float?    @map("cost_usd")
+  status       String    @default("running") // running / ok / error
+  startedAt    DateTime  @default(now()) @map("started_at")
+  endedAt      DateTime? @map("ended_at")
+  errorMessage String?   @map("error_message")
+  parentSpanId String?   @map("parent_span_id") @db.Uuid
+
+  runTrace AgentRunTrace @relation(fields: [runTraceId], references: [id], onDelete: Cascade)
+
+  @@index([runTraceId, startedAt])
+  @@index([tenantId, toolName, startedAt(sort: Desc)])
+  @@index([parentSpanId])
+  @@map("tool_call_spans")
+}
+
+model IdempotencyKey {
+  id               String   @id @default(uuid()) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  endpoint         String
+  idempotencyKey   String   @map("idempotency_key")
+  statusCode       Int      @map("status_code")
+  responseBodyJson Json?    @map("response_body_json")
+  createdAt        DateTime @default(now()) @map("created_at")
+  expiresAt        DateTime @map("expires_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, endpoint, idempotencyKey], name: "tenantId_endpoint_idempotencyKey")
+  @@index([expiresAt])
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("idempotency_keys")
+}
+
+model ToolQuotaPolicy {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  target        String
+  windowSeconds Int      @map("window_seconds")
+  maxCalls      Int      @map("max_calls")
+  currentWindow Json     @default("{}") @map("current_window")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@unique([tenantId, target])
+  @@index([target])
+  @@map("tool_quota_policy")
+}
+
+model QuotaViolation {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  target       String
+  deniedAt     DateTime @map("denied_at")
+  attemptCount Int      @default(1) @map("attempt_count")
+
+  @@index([tenantId, deniedAt(sort: Desc)])
+  @@index([target, deniedAt(sort: Desc)])
+  @@map("quota_violation")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Custom MCP tools — tenants register their own HTTP endpoints as callable
+// MCP-style tools. The platform stores the endpoint metadata + JSON Schemas
+// and proxies the actual fetch at invoke time (with SSRF guard + 30s timeout).
+// ─────────────────────────────────────────────────────────────────────────────
+
+model CustomMcpTool {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  name         String
+  description  String
+  endpoint     String
+  method       String   @default("POST")
+  authHeader   String?  @map("auth_header")
+  inputSchema  Json     @map("input_schema")
+  outputSchema Json?    @map("output_schema")
+  enabled      Boolean  @default(true)
+  createdBy    String   @map("created_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  calls CustomMcpToolCall[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId, enabled])
+  @@map("custom_mcp_tool")
+}
+
+model CustomMcpToolCall {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  toolId       String   @map("tool_id") @db.Uuid
+  inputJson    Json     @map("input_json")
+  outputJson   Json?    @map("output_json")
+  statusCode   Int?     @map("status_code")
+  durationMs   Int      @map("duration_ms")
+  errorMessage String?  @map("error_message")
+  calledAt     DateTime @default(now()) @map("called_at")
+
+  tool CustomMcpTool @relation(fields: [toolId], references: [id], onDelete: Cascade)
+
+  @@index([toolId, calledAt(sort: Desc)])
+  @@index([tenantId, calledAt(sort: Desc)])
+  @@map("custom_mcp_tool_call")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// External MCP server connection — tenant registers a remote MCP server (URL +
+// transport + auth). We connect (JSON-RPC over streamable-HTTP/SSE), cache its
+// tools, and surface them into the chat agent's tool list (namespaced mcp_*).
+// ─────────────────────────────────────────────────────────────────────────────
+model McpServerConnection {
+  id              String    @id @default(uuid()) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  name            String // 用户起的别名，工具命名空间 mcp_<name>_<tool>
+  url             String // 远端 MCP server 端点
+  transport       String    @default("streamable_http") // streamable_http | sse
+  authHeader      String?   @map("auth_header") // 原样作为 Authorization 头
+  enabled         Boolean   @default(true)
+  status          String    @default("unknown") // unknown | connected | error
+  lastError       String?   @map("last_error")
+  toolCount       Int       @default(0) @map("tool_count")
+  tools           Json? // 缓存的工具清单 [{name,description,inputSchema}]
+  serverInfo      Json?     @map("server_info") // initialize 返回的 {name,version,protocolVersion}
+  lastConnectedAt DateTime? @map("last_connected_at")
+  createdBy       String    @map("created_by") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  @@unique([tenantId, name])
+  @@index([tenantId, enabled])
+  @@map("mcp_server_connection")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SSH host — tenant registers a remote host (encrypted password/key). The chat
+// agent's ssh_run tool executes commands on these hosts (approval-gated + audited).
+// ─────────────────────────────────────────────────────────────────────────────
+model SshHost {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  alias       String // 唯一别名，ssh_run 用它指定主机
+  host        String
+  port        Int       @default(22)
+  username    String
+  authType    String    @map("auth_type") // password | key
+  secretEnc   String    @map("secret_enc") // 加密后的口令 或 私钥
+  passphraseEnc String? @map("passphrase_enc") // 私钥口令(可选，加密)
+  enabled     Boolean   @default(true)
+  lastUsedAt  DateTime? @map("last_used_at")
+  createdBy   String    @map("created_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  logs SshCommandLog[]
+
+  @@unique([tenantId, alias])
+  @@index([tenantId, enabled])
+  @@map("ssh_host")
+}
+
+model SshCommandLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  hostId     String   @map("host_id") @db.Uuid
+  command    String
+  exitCode   Int?     @map("exit_code")
+  ok         Boolean  @default(false)
+  durationMs Int      @map("duration_ms")
+  error      String?
+  ranAt      DateTime @default(now()) @map("ran_at")
+
+  hostRef SshHost @relation(fields: [hostId], references: [id], onDelete: Cascade)
+
+  @@index([hostId, ranAt(sort: Desc)])
+  @@index([tenantId, ranAt(sort: Desc)])
+  @@map("ssh_command_log")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Personal Access Token (PAT) — long-lived bearer tokens scoped to a user,
+// usable on SDK-facing routes via `Authorization: Token npat_...` or `Bearer npat_...`.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model PersonalAccessToken {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  name        String
+  hashedToken String    @unique @map("hashed_token")
+  prefix      String
+  scopes      Json      @default("[]")
+  lastUsedAt  DateTime? @map("last_used_at")
+  expiresAt   DateTime? @map("expires_at")
+  revokedAt   DateTime? @map("revoked_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, userId])
+  @@index([prefix])
+  @@map("personal_access_tokens")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// McpServerSession — one row per (token, client) burst of activity on the
+// self-hosted MCP server surface. The McpServerService groups rapid invokes
+// from the same Claude Desktop / Cursor / custom-agent session into a single
+// row (rolling 15 min window) so the recent-sessions UI stays readable.
+// callCount is incremented on each tool invocation; endedAt is null while the
+// session is still considered "live" by the service.
+// ─────────────────────────────────────────────────────────────────────────────
+model McpServerSession {
+  id         String    @id @default(uuid()) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  tokenId    String    @map("token_id") @db.Uuid
+  clientName String?   @map("client_name")
+  ip         String?
+  startedAt  DateTime  @default(now()) @map("started_at")
+  endedAt    DateTime? @map("ended_at")
+  callCount  Int       @default(0) @map("call_count")
+
+  @@index([tenantId, startedAt(sort: Desc)])
+  @@index([tokenId])
+  @@map("mcp_server_sessions")
+}
+
+// Prompt Library (租户级 prompt 工作台) ——
+//   - PromptLibraryEntry：一个可命名的 prompt 资产 (uniq by tenant + name)
+//   - PromptVersion：每次保存生成一个新版本，version 自增；entry.activeVersionId 指向当前生产
+//   - PromptAbTest：一次 A/B 实验记录（含 sampleSize、合成评分结果 JSON）
+// 与 admin/prompts (PromptVersion 全局 key 化) 互不冲突 —— 这是租户私有视图。
+model PromptLibraryEntry {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  name            String
+  category        String
+  description     String?
+  activeVersionId String?  @map("active_version_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  versions PromptLibraryVersion[]
+  abTests  PromptAbTest[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId, updatedAt(sort: Desc)])
+  @@index([tenantId, category])
+  @@map("prompt_library_entries")
+}
+
+model PromptLibraryVersion {
+  id        String   @id @default(uuid()) @db.Uuid
+  promptId  String   @map("prompt_id") @db.Uuid
+  version   Int
+  content   String   @db.Text
+  metadata  Json?
+  createdBy String   @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  prompt PromptLibraryEntry @relation(fields: [promptId], references: [id], onDelete: Cascade)
+
+  @@unique([promptId, version])
+  @@index([promptId, createdAt(sort: Desc)])
+  @@map("prompt_library_versions")
+}
+
+model PromptAbTest {
+  id         String    @id @default(uuid()) @db.Uuid
+  promptId   String    @map("prompt_id") @db.Uuid
+  variantA   String    @map("variant_a") @db.Text
+  variantB   String    @map("variant_b") @db.Text
+  sampleSize Int       @map("sample_size")
+  results    Json?
+  status     String    @default("running")
+  startedAt  DateTime  @default(now()) @map("started_at")
+  finishedAt DateTime? @map("finished_at")
+
+  prompt PromptLibraryEntry @relation(fields: [promptId], references: [id], onDelete: Cascade)
+
+  @@index([promptId, startedAt(sort: Desc)])
+  @@map("prompt_ab_tests")
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Self-serve subscription page (/settings/subscription)
+//
+//   - PlanCatalogEntry  —— 营销目录,可独立于 Stripe 配置;前端展示用
+//                          (与 BillingPlan 通过 code 关联,后者负责实际 Stripe 结算)
+//   - CancellationReason —— 用户取消订阅时的留痕,用于挽留分析
+// ═══════════════════════════════════════════════════════════════
+
+model PlanCatalogEntry {
+  id              String   @id @default(uuid()) @db.Uuid
+  code            String   @unique
+  name            String
+  priceUsdCents   Int      @map("price_usd_cents")
+  // monthly / yearly
+  billingCycle    String   @default("monthly") @map("billing_cycle")
+  creditsIncluded Int      @default(0) @map("credits_included")
+  // 富特性 JSON: { seats, dailyImageGen, support, recommended, highlight, ... }
+  features        Json     @default("{}")
+  active          Boolean  @default(true)
+  sortOrder       Int      @default(0) @map("sort_order")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@index([active, sortOrder])
+  @@map("plan_catalog_entries")
+}
+
+model CancellationReason {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  reason     String
+  feedback   String?  @db.Text
+  canceledAt DateTime @default(now()) @map("canceled_at")
+
+  @@index([tenantId, canceledAt(sort: Desc)])
+  @@index([reason])
+  @@map("cancellation_reasons")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Marketplace —— public-ish gallery so tenants can share workflows, prompts and
+// custom MCP tools. listingType + srcResourceId points to the publisher's row
+// in the corresponding table; install creates a fresh copy in the installer's
+// tenant (snapshot semantics — see MarketplaceService docstring).
+// ─────────────────────────────────────────────────────────────────────────────
+
+model MarketplaceListing {
+  id            String    @id @default(uuid()) @db.Uuid
+  listingType   String    @map("listing_type") // workflow | prompt | custom_mcp
+  srcTenantId   String    @map("src_tenant_id") @db.Uuid
+  srcResourceId String    @map("src_resource_id")
+  name          String
+  description   String    @db.Text
+  // Free-form string[] of tags — used for facet filter on the gallery.
+  tags          Json      @default("[]")
+  icon          String?
+  authorName    String?   @map("author_name")
+  status        String    @default("draft") // draft | published | archived
+  installs      Int       @default(0)
+  createdAt     DateTime  @default(now()) @map("created_at")
+  publishedAt   DateTime? @map("published_at")
+
+  installRecords MarketplaceInstall[]
+
+  @@index([listingType, status, installs(sort: Desc)])
+  @@index([srcTenantId, status])
+  @@map("marketplace_listings")
+}
+
+model MarketplaceInstall {
+  id            String   @id @default(uuid()) @db.Uuid
+  listingId     String   @map("listing_id") @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  installedById String   @map("installed_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  listing MarketplaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@unique([listingId, tenantId])
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("marketplace_installs")
+}
+
+// ── Onboarding wizard ────────────────────────────────────────────────
+// Per-user (PK = userId). 5-step first-run experience at /onboarding.
+// completedSteps is Json (number[]) for portability (SQLite test + Postgres prod).
+model OnboardingState {
+  id                   String    @id @db.Uuid // = userId
+  tenantId             String    @map("tenant_id") @db.Uuid
+  currentStep          Int       @default(1) @map("current_step")
+  completedSteps       Json      @default("[]") @map("completed_steps")
+  brandFilled          Boolean   @default(false) @map("brand_filled")
+  integrationConnected Boolean   @default(false) @map("integration_connected")
+  teamInvited          Boolean   @default(false) @map("team_invited")
+  firstAgentCall       Boolean   @default(false) @map("first_agent_call")
+  completedAt          DateTime? @map("completed_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  @@index([tenantId])
+  @@map("onboarding_states")
+}
+
+// ── Resource presence (real-time multi-user viewers) ─────────────────
+model ResourcePresence {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  resourceType    String   @map("resource_type")
+  resourceId      String   @map("resource_id")
+  userId          String   @map("user_id") @db.Uuid
+  userEmail       String   @map("user_email")
+  sessionId       String   @map("session_id")
+  joinedAt        DateTime @default(now()) @map("joined_at")
+  lastHeartbeatAt DateTime @default(now()) @map("last_heartbeat_at")
+
+  @@unique([sessionId])
+  @@index([resourceType, resourceId])
+  @@index([tenantId, resourceType, resourceId])
+  @@index([lastHeartbeatAt])
+  @@map("resource_presence")
+}
+
+// Inbound chat surface (Slack / Discord / Lark) — credentials stored
+// encrypted via apps/api/src/modules/chat-receiver/chat-receiver.service.ts.
+// The signing secret is required on every platform; botToken is optional and
+// only used for outbound replies. workspaceName resolves Slack team_id /
+// Discord guild_id / Lark tenant_key so multiple workspaces can map onto
+// distinct tenants without colliding.
+model ChatIntegration {
+  id                  String    @id @default(uuid()) @db.Uuid
+  tenantId            String    @map("tenant_id") @db.Uuid
+  // slack | discord | lark
+  platform            String
+  workspaceName       String?   @map("workspace_name")
+  signingSecret       String    @map("signing_secret")
+  botToken            String?   @map("bot_token")
+  defaultAgentRuntime String?   @map("default_agent_runtime")
+  enabled             Boolean   @default(true)
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+  lastEventAt         DateTime? @map("last_event_at")
+
+  events ChatMessageEvent[]
+
+  @@index([tenantId])
+  @@index([platform, workspaceName])
+  @@map("chat_integrations")
+}
+
+// Append-only forensic log of every inbound chat webhook we accepted, so we
+// can replay failures and surface latency / error stats to admins. The
+// integration row is the parent so cascading deletes clean up history when
+// an admin removes a Slack/Discord/Lark connection.
+model ChatMessageEvent {
+  id                String   @id @default(uuid()) @db.Uuid
+  integrationId     String   @map("integration_id") @db.Uuid
+  // slack | discord | lark (denormalised so we can query without a join)
+  platform          String
+  externalMessageId String   @map("external_message_id")
+  channel           String
+  userText          String   @map("user_text") @db.Text
+  agentReply        String?  @map("agent_reply") @db.Text
+  // queued | processing | replied | failed
+  status            String
+  latencyMs         Int?     @map("latency_ms")
+  errorMessage      String?  @map("error_message") @db.Text
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  integration ChatIntegration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@index([integrationId, createdAt(sort: Desc)])
+  @@index([status])
+  @@map("chat_message_events")
+}
+
+// Public status page incident log. Operators record outages and degradations
+// here; the /status endpoint joins this with live health probes to render
+// the public trust page. Nothing in this model is tenant-scoped because the
+// status page is a single shared surface for the whole platform.
+model StatusIncident {
+  id            String    @id @default(uuid()) @db.Uuid
+  title         String
+  // minor | major | critical — drives the badge colour on the public page
+  severity      String
+  description   String    @db.Text
+  startedAt     DateTime  @map("started_at")
+  resolvedAt    DateTime? @map("resolved_at")
+  postmortemUrl String?   @map("postmortem_url")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@index([startedAt(sort: Desc)])
+  @@map("status_incidents")
+}
+
+/// A2A (Google Agent-to-Agent) session.
+/// Each call from an external A2A client opens a session — we keep one row so we
+/// can stream/cancel/audit it. `externalAgentName` records the caller's agent.id
+/// from the protocol envelope when they send one; null when anonymous.
+model A2aSession {
+  id                String    @id @default(uuid()) @db.Uuid
+  tenantId          String    @map("tenant_id") @db.Uuid
+  externalAgentName String?   @map("external_agent_name")
+  /// open | closed | canceled
+  status            String    @default("open")
+  startedAt         DateTime  @default(now()) @map("started_at")
+  lastMessageAt     DateTime? @map("last_message_at")
+  closedAt          DateTime? @map("closed_at")
+
+  messages A2aMessage[]
+
+  @@index([tenantId, startedAt(sort: Desc)])
+  @@map("a2a_sessions")
+}
+
+/// A2A message — one row per inbound user message and one per outbound agent reply.
+model A2aMessage {
+  id        String   @id @default(uuid()) @db.Uuid
+  sessionId String   @map("session_id") @db.Uuid
+  /// user | assistant
+  role      String
+  content   String   @db.Text
+  /// queued | streaming | done | failed | canceled
+  status    String   @default("done")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  session A2aSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+  @@map("a2a_messages")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Approval —— HITL gates for destructive agent actions
+//
+// 用户 / 代理执行高危动作（发布 listing、群发邮件、超额支出、删除数据）
+// 时，先查 ApprovalPolicy 是否要求人工审批；若是，则落 ApprovalRequest
+// 并阻塞动作，直到管理员 approve / deny 或自动 expire（默认 7 天）。
+// ─────────────────────────────────────────────────────────────
+model ApprovalPolicy {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  // 受控动作：publish_listing / send_email / spend_over_usd / delete_data / custom
+  target          String
+  // 阈值（如 spend_over_usd: { amount: 500 }, send_email: { recipients: 100 }）
+  threshold       Json?
+  requireApproval Boolean  @default(true) @map("require_approval")
+  enabled         Boolean  @default(true)
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@unique([tenantId, target])
+  @@index([tenantId, enabled])
+  @@map("approval_policies")
+}
+
+model ApprovalRequest {
+  id            String    @id @default(uuid()) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  target        String
+  // 待执行动作的原始入参快照（reviewer 看完决定批/驳）
+  payloadJson   Json      @map("payload_json")
+  requestedById String    @map("requested_by_id") @db.Uuid
+  requestedAt   DateTime  @default(now()) @map("requested_at")
+  // pending / approved / denied / expired
+  status        String    @default("pending")
+  reviewedById  String?   @map("reviewed_by_id") @db.Uuid
+  reviewedAt    DateTime? @map("reviewed_at")
+  reason        String?
+  expiresAt     DateTime  @map("expires_at")
+
+  @@index([tenantId, status, requestedAt(sort: Desc)])
+  @@index([tenantId, target, status])
+  @@index([status, expiresAt])
+  @@map("approval_requests")
+}
+
+// BYOK — tenant-owned LLM provider keys (stream C). One row per (tenant, provider).
+// apiKey is AES-256-GCM ciphertext (base64-encoded envelope = [IV][tag][ct]).
+model TenantLlmKey {
+  id              String    @id @default(uuid()) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  provider        String // one of: anthropic | openai | deepseek | gemini
+  apiKey          String    @map("api_key") @db.Text
+  baseUrlOverride String?   @map("base_url_override")
+  modelOverride   String?   @map("model_override")
+  enabled         Boolean   @default(true)
+  addedById       String    @map("added_by_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at")
+  lastUsedAt      DateTime? @map("last_used_at")
+  lastTestedAt    DateTime? @map("last_tested_at")
+  testStatus      String?   @map("test_status") // untested | working | failed
+
+  @@unique([tenantId, provider])
+  @@index([tenantId])
+  @@map("tenant_llm_keys")
+}
+
+model TenantBudget {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  periodKind      String   @default("month") @map("period_kind") // month / quarter
+  monthlyLimitUsd Float    @map("monthly_limit_usd")
+  alertThresholds Json     @map("alert_thresholds") // e.g. [50,80,100]
+  notifyEmails    Json     @map("notify_emails") // string[]
+  enabled         Boolean  @default(true)
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@unique([tenantId, periodKind])
+  @@map("tenant_budgets")
+}
+
+model BudgetAlertFired {
+  id       String   @id @default(uuid()) @db.Uuid
+  tenantId String   @map("tenant_id") @db.Uuid
+  budgetId String   @map("budget_id") @db.Uuid
+  level    Int // percent fired (e.g. 50/80/100)
+  period   String // YYYY-MM
+  firedAt  DateTime @default(now()) @map("fired_at")
+
+  @@index([tenantId, firedAt(sort: Desc)])
+  @@index([tenantId, budgetId, period, level])
+  @@map("budget_alerts_fired")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// 品类调研 (Category Research) —— 市场调研 Agent 的数据底座
+//   Project  : 一次品类调研(品类 + 站点 + 标签 schema + 配置)
+//   Snapshot : 原始月度快照(每月 TOP200,一行一个 asin-月)—— 卖家精灵/MCP 拉取后落库
+//   Record   : 合并去重后的唯一 ASIN 主记录 + 富化标签 + 月度销售时间序列
+//   Report   : 分析阶段算出的确定性结果(供出图/导出)
+// ─────────────────────────────────────────────────────────────────────────
+model CategoryResearchProject {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  userId      String?  @map("user_id") @db.Uuid
+  name        String // e.g. "斗柜 US 2024-2026"
+  category    String // 品类 key, e.g. "dresser"
+  marketplace String   @default("US")
+  tagSchema   String   @default("dresser") @map("tag_schema") // 对应一套维度+取值枚举,可配置
+  status      String   @default("draft") // draft|ingesting|merged|enriching|analyzed|done|failed
+  config      Json? // { minMonthlyRevenue, monthsBack, topN, priceBands[], ... }
+  stats       Json? // { snapshots, uniqueAsins, enriched, needsReview, ... }
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  snapshots CategoryResearchSnapshot[]
+  records   CategoryResearchRecord[]
+  reports   CategoryResearchReport[]
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("category_research_project")
+}
+
+model CategoryResearchSnapshot {
+  id             String    @id @default(uuid()) @db.Uuid
+  projectId      String    @map("project_id") @db.Uuid
+  asin           String
+  yearMonth      String    @map("year_month") // "2024-06"
+  rank           Int?
+  brand          String?
+  title          String?
+  detailUrl      String?   @map("detail_url")
+  imageUrl       String?   @map("image_url")
+  price          Decimal?  @db.Decimal(12, 2)
+  monthlyUnits   Int?      @map("monthly_units")
+  monthlyRevenue Decimal?  @db.Decimal(14, 2) @map("monthly_revenue")
+  listingDate    DateTime? @map("listing_date")
+  raw            Json? // 数据源原始行(卖家精灵/MCP 返回),便于回溯
+  source         String    @default("sellersprite")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  project CategoryResearchProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, asin, yearMonth])
+  @@index([projectId, yearMonth])
+  @@index([projectId, asin])
+  @@map("category_research_snapshot")
+}
+
+model CategoryResearchRecord {
+  id            String    @id @default(uuid()) @db.Uuid
+  projectId     String    @map("project_id") @db.Uuid
+  asin          String
+  brand         String?
+  title         String?
+  detailUrl     String?   @map("detail_url")
+  imageUrl      String?   @map("image_url")
+  firstSeen     String?   @map("first_seen") // 最早出现的 year_month
+  lastSeen      String?   @map("last_seen")
+  monthsCount   Int       @default(0) @map("months_count")
+  listingDate   DateTime? @map("listing_date")
+  isNew         Boolean?  @map("is_new") // 上架 6 个月内
+  // 物理属性标签:{ style, productType, drawerCount, drawerLayout, material, color, width, depth, height, features[] }
+  tags          Json?
+  tagStatus     String    @default("pending") @map("tag_status") // pending|round1|enriched|partial|failed
+  tagConfidence Float?    @map("tag_confidence")
+  enrichSource  String?   @map("enrich_source") // sellersprite|amazon_browser|vision|manual
+  needsReview   Boolean   @default(false) @map("needs_review")
+  // 月度销售时间序列(避免 join 直接分析):{ "2024-06": { units, revenue, price, rank }, ... }
+  monthly       Json?
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  project CategoryResearchProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, asin])
+  @@index([projectId, tagStatus])
+  @@index([projectId, needsReview])
+  @@map("category_research_record")
+}
+
+model CategoryResearchReport {
+  id        String   @id @default(uuid()) @db.Uuid
+  projectId String   @map("project_id") @db.Uuid
+  kind      String   @default("full") // full | monthly_trend | quarterly | market_share | competitor
+  data      Json // 算出的分析结果(series / breakdowns / tables),供前端出图
+  createdAt DateTime @default(now()) @map("created_at")
+
+  project CategoryResearchProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt(sort: Desc)])
+  @@map("category_research_report")
+}

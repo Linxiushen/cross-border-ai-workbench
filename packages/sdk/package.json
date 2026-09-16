@@ -1,0 +1,22 @@
+{
+  "name": "@neptune-ai/sdk",
+  "version": "0.1.0",
+  "description": "Neptune.AI TypeScript SDK — typed client for the cross-border e-commerce agent platform.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist", "README.md"],
+  "exports": {
+    ".": { "import": "./dist/index.js", "types": "./dist/index.d.ts" },
+    "./namespaces/*": { "import": "./dist/namespaces/*.js", "types": "./dist/namespaces/*.d.ts" }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -w"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3"
+  }
+}

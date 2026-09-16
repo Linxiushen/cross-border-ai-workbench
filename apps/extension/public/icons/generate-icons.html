@@ -1,0 +1,38 @@
+<!-- Open this in browser, right-click each canvas → Save image as PNG with the suggested name.
+     This is a one-time generator for placeholder Neptune logo icons. -->
+<!DOCTYPE html>
+<html><body style="font-family:sans-serif;background:#FAF9F5;padding:20px">
+<h2>Neptune icon generator</h2>
+<p>Right-click each → "Save image as..." → save as <code>icon-16.png</code> / <code>icon-48.png</code> / <code>icon-128.png</code> in this folder.</p>
+<div id="out"></div>
+<script>
+[16,48,128].forEach(size => {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d');
+  // cream bg circle
+  ctx.fillStyle = '#FAF9F5';
+  ctx.beginPath(); ctx.arc(size/2, size/2, size/2, 0, Math.PI*2); ctx.fill();
+  // claude orange ring
+  ctx.strokeStyle = '#CC785C';
+  ctx.lineWidth = Math.max(1, size/16);
+  ctx.beginPath(); ctx.arc(size/2, size/2, size/2 - size/8, 0, Math.PI*2); ctx.stroke();
+  // wave
+  ctx.beginPath();
+  ctx.moveTo(size*0.25, size*0.55);
+  ctx.bezierCurveTo(size*0.4, size*0.4, size*0.6, size*0.7, size*0.75, size*0.45);
+  ctx.stroke();
+  // center dot
+  ctx.fillStyle = '#CC785C';
+  ctx.beginPath(); ctx.arc(size/2, size/2, size/14, 0, Math.PI*2); ctx.fill();
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'display:inline-block;margin:8px;text-align:center';
+  wrap.appendChild(c);
+  const lbl = document.createElement('div');
+  lbl.textContent = `icon-${size}.png`;
+  lbl.style.cssText = 'font-size:11px;color:#6B6862';
+  wrap.appendChild(lbl);
+  document.getElementById('out').appendChild(wrap);
+});
+</script>
+</body></html>

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>Neptune.AI</title>
+  <style>
+    body {
+      width: 280px;
+      margin: 0;
+      padding: 16px;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: #FAF9F5;
+      color: #1F1E1D;
+    }
+    h1 {
+      font-family: Georgia, serif;
+      margin: 0 0 4px 0;
+      font-size: 18px;
+      letter-spacing: -0.01em;
+    }
+    h1 .dot { color: #CC785C; }
+    .subtitle { font-size: 11px; color: #6B6862; margin-bottom: 14px; }
+    input {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid #E5E0D5;
+      border-radius: 6px;
+      box-sizing: border-box;
+      font-size: 13px;
+      margin-bottom: 6px;
+      background: #FFFFFF;
+    }
+    input:focus { outline: none; border-color: #CC785C; }
+    button {
+      width: 100%;
+      padding: 9px;
+      background: #1F1E1D;
+      color: #FAF9F5;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    button:hover { background: #2A2724; }
+    button.secondary { background: #FFFFFF; color: #3D3935; border: 1px solid #E5E0D5; }
+    .row { display: flex; gap: 6px; }
+    .status { font-size: 11px; color: #6B6862; margin-top: 10px; min-height: 14px; }
+    .ok { color: #047857; }
+    .err { color: #B5532F; }
+    .link { font-size: 11px; color: #CC785C; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>Neptune<span class="dot">.AI</span></h1>
+  <div class="subtitle">Amazon 浮层 · 选品助手</div>
+
+  <div id="login-section">
+    <input id="email" type="email" placeholder="邮箱" />
+    <input id="password" type="password" placeholder="密码" />
+    <button id="btn-login">登录</button>
+    <div class="status" id="status"></div>
+  </div>
+
+  <div id="user-section" style="display:none;">
+    <div style="font-size:13px;margin-bottom:8px;" id="user-email"></div>
+    <div class="row">
+      <button class="secondary" id="btn-open">打开主站</button>
+      <button class="secondary" id="btn-logout">退出</button>
+    </div>
+    <div class="status" id="status2"></div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

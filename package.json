@@ -1,0 +1,66 @@
+{
+  "name": "linkfox-cp",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@9.12.0",
+  "pnpm": {
+    "overrides": {
+      "multer": "2.3.0",
+      "@xmldom/xmldom@0.8": "0.8.15",
+      "@xmldom/xmldom@0.9": "0.9.12",
+      "socket.io-parser": "4.2.7",
+      "ws@7": "7.5.11",
+      "ws@8": "8.21.0",
+      "js-yaml@3": "3.15.2",
+      "js-yaml@4": "4.3.2",
+      "lodash": "4.18.1",
+      "brace-expansion@1": "1.1.18",
+      "brace-expansion@2": "2.1.4",
+      "brace-expansion@5": "5.0.9",
+      "nanoid@3": "3.3.18",
+      "nanoid@5": "5.1.16",
+      "postcss@8": "8.5.18",
+      "browserslist@4": "4.28.7",
+      "undici@6": "6.27.0",
+      "shell-quote@1": "1.10.0",
+      "glob@10": "10.5.0",
+      "picomatch@4": "4.0.4",
+      "form-data@4": "4.0.6",
+      "piscina@4": "4.9.4",
+      "vite@8": "8.3.0",
+      "fast-uri@3": "3.1.6"
+    }
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel --filter @linkfox/api --filter @linkfox/web dev",
+    "dev:api": "pnpm --filter @linkfox/api dev",
+    "dev:web": "pnpm --filter @linkfox/web dev",
+    "build": "pnpm -r --filter @linkfox/api... --filter @linkfox/web... build",
+    "lint": "pnpm typecheck",
+    "typecheck": "pnpm --filter @linkfox/api exec tsc --noEmit && pnpm --filter @linkfox/web exec tsc --noEmit",
+    "db:generate": "pnpm --filter @linkfox/api prisma:generate",
+    "db:migrate": "pnpm --filter @linkfox/api exec prisma migrate deploy",
+    "db:migrate:dev": "pnpm --filter @linkfox/api prisma:migrate",
+    "db:studio": "pnpm --filter @linkfox/api prisma:studio",
+    "db:seed": "pnpm --filter @linkfox/api prisma:seed",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f",
+    "test:e2e": "pnpm --filter @linkfox/e2e test",
+    "test:e2e:ui": "pnpm --filter @linkfox/e2e test:ui",
+    "test:e2e:install": "pnpm --filter @linkfox/e2e install:browsers",
+    "test:e2e:auth": "pnpm --filter @linkfox/e2e exec playwright test tests/auth.spec.ts",
+    "test:e2e:chat": "pnpm --filter @linkfox/e2e exec playwright test tests/agent-chat.spec.ts",
+    "test:e2e:opp": "pnpm --filter @linkfox/e2e exec playwright test tests/opportunity-finder.spec.ts",
+    "test:e2e:listing": "pnpm --filter @linkfox/e2e exec playwright test tests/listing-studio.spec.ts",
+    "test:e2e:admin": "pnpm --filter @linkfox/e2e exec playwright test tests/admin.spec.ts"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "@types/node": "^22.7.5"
+  },
+  "engines": {
+    "node": ">=22.12.0",
+    "pnpm": ">=9.0.0"
+  }
+}

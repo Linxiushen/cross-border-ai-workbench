@@ -1,0 +1,81 @@
+# ------------------------------------------------------
+# THIS FILE WAS AUTOMATICALLY GENERATED (DO NOT MODIFY)
+# ------------------------------------------------------
+
+type BalanceGql {
+  credits: Int!
+}
+
+type ConversationGql {
+  createdAt: DateTime!
+  id: ID!
+  lastMessageAt: DateTime
+  pinned: Boolean!
+  title: String
+}
+
+"""
+A date-time string at UTC, such as 2019-12-03T09:54:33Z, compliant with the date-time format.
+"""
+scalar DateTime
+
+type FeatureCountGql {
+  count: Int!
+  feature: String!
+}
+
+type KpiSummaryGql {
+  balance: Int!
+  jobs7d: Int!
+  jobs30d: Int!
+  lifetimeOrders: Int!
+  lifetimeRevenue: Float!
+}
+
+type MemoryItemGql {
+  category: String!
+  id: ID!
+  key: String!
+  updatedAt: DateTime!
+  value: String!
+}
+
+type Query {
+  balance: BalanceGql!
+  conversations(limit: Int! = 20): [ConversationGql!]!
+  featureBreakdown(days: Int! = 30): [FeatureCountGql!]!
+  kpi: KpiSummaryGql!
+  me: UserGql!
+  memories(category: String): [MemoryItemGql!]!
+  quota: QuotaStatusGql!
+  tenant: TenantGql!
+}
+
+type QuotaSliceGql {
+  cap: Int!
+  remaining: Int!
+  spent: Int!
+}
+
+type QuotaStatusGql {
+  daily: QuotaSliceGql!
+  monthly: QuotaSliceGql!
+  plan: String!
+}
+
+type TenantGql {
+  createdAt: DateTime!
+  id: ID!
+  name: String!
+  plan: String!
+  seats: Int!
+}
+
+type UserGql {
+  createdAt: DateTime!
+  displayName: String
+  email: String!
+  id: ID!
+  locale: String!
+  tenantId: String!
+}

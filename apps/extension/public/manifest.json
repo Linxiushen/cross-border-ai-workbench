@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "Neptune.AI · Amazon 浮层",
+  "version": "0.1.0",
+  "description": "在 Amazon 商品页注入关键词热度 / BSR 趋势 / 价格历史 / 评论摘要浮层，一键发送到 Neptune.AI 选品库。",
+  "permissions": ["storage", "activeTab", "scripting"],
+  "host_permissions": [
+    "*://*.amazon.com/*",
+    "*://*.amazon.co.uk/*",
+    "*://*.amazon.de/*",
+    "*://*.amazon.co.jp/*",
+    "http://localhost:3001/*",
+    "http://localhost:3000/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Neptune.AI"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.amazon.com/dp/*",
+        "*://*.amazon.com/gp/product/*",
+        "*://*.amazon.com/s*"
+      ],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

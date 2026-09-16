@@ -1,0 +1,15 @@
+{
+  "name": "@linkfox/extension",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0",
+    "@types/chrome": "^0.0.279",
+    "typescript": "^5.6.3"
+  }
+}

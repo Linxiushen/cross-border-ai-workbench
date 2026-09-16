@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "Neptune.AI",
+    "slug": "neptune-ai",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "neptune",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "backgroundColor": "#FAF9F5"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "ai.neptune.mobile"
+    },
+    "android": {
+      "package": "ai.neptune.mobile"
+    },
+    "plugins": ["expo-router", "expo-secure-store"],
+    "experiments": { "typedRoutes": true }
+  }
+}

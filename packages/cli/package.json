@@ -1,0 +1,23 @@
+{
+  "name": "@neptune-ai/cli",
+  "version": "0.1.0",
+  "description": "Neptune.AI CLI — drive your cross-border ops agent from the terminal.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "neptune": "./dist/index.js"
+  },
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"require('fs').chmodSync('dist/index.js', 0o755)\"",
+    "dev": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "@neptune-ai/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.7.5",
+    "tsx": "^4.19.1",
+    "typescript": "^5.6.3"
+  }
+}

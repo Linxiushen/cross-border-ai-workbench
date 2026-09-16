@@ -1,0 +1,186 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "22"
+  PNPM_VERSION: "9.12.0"
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: "${{ env.PNPM_VERSION }}" }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "${{ env.NODE_VERSION }}"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Block critical production advisories
+        run: pnpm audit --prod --audit-level critical
+      - run: pnpm --filter @linkfox/api prisma generate
+      - name: TypeScript check (api)
+        run: pnpm --filter @linkfox/api exec tsc --noEmit
+      - name: TypeScript check (web)
+        run: pnpm --filter @linkfox/web exec tsc --noEmit
+      - name: Build shared SDK and check CLI
+        run: |
+          pnpm --filter @neptune-ai/sdk build
+          pnpm --filter @neptune-ai/cli build
+      - name: Check mobile dependencies and types
+        run: |
+          pnpm --filter @neptune-ai/mobile exec expo install --check
+          pnpm --filter @neptune-ai/mobile exec tsc --noEmit
+
+  unit-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: neptune
+          POSTGRES_PASSWORD: ci_pwd
+          POSTGRES_DB: neptune_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U neptune"
+          --health-interval 5s --health-timeout 5s --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 5
+    env:
+      DATABASE_URL: postgresql://neptune:ci_pwd@localhost:5432/neptune_test
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: ci_jwt_secret_minimum_sixteen_chars
+      S3_ENDPOINT: http://localhost:9000
+      S3_BUCKET: ci
+      S3_ACCESS_KEY: ci
+      S3_SECRET_KEY: ci_pwd
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: "${{ env.PNPM_VERSION }}" }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "${{ env.NODE_VERSION }}"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @linkfox/api prisma:generate
+      - run: pnpm --filter @linkfox/api prisma migrate deploy
+      - name: Check migration/schema drift
+        run: pnpm --filter @linkfox/api exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+      - run: pnpm --filter @linkfox/api test
+
+  e2e:
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: neptune
+          POSTGRES_PASSWORD: ci_pwd
+          POSTGRES_DB: neptune
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U neptune"
+          --health-interval 5s --health-timeout 5s --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 5
+    env:
+      DATABASE_URL: postgresql://neptune:ci_pwd@localhost:5432/neptune
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: ci_jwt_secret_minimum_sixteen_chars
+      S3_ENDPOINT: http://localhost:9000
+      S3_BUCKET: neptune-assets
+      S3_ACCESS_KEY: ci-user
+      S3_SECRET_KEY: ci-test-password
+      NEXT_PUBLIC_API_URL: http://localhost:3001
+      ADMIN_EMAILS: admin@neptune.local
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: "${{ env.PNPM_VERSION }}" }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "${{ env.NODE_VERSION }}"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @linkfox/api prisma:generate
+      - run: pnpm --filter @linkfox/api prisma migrate deploy
+      - run: pnpm --filter @linkfox/api prisma:seed
+      - name: Start object storage and create test bucket
+        run: |
+          docker run -d --name neptune-ci-minio -p 9000:9000 \
+            -e MINIO_ROOT_USER="$S3_ACCESS_KEY" \
+            -e MINIO_ROOT_PASSWORD="$S3_SECRET_KEY" \
+            quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z server /data
+          for i in {1..30}; do
+            if curl -fsS http://localhost:9000/minio/health/ready > /dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://localhost:9000/minio/health/ready > /dev/null
+          pnpm --filter @linkfox/api exec node -e '
+            const { S3Client, CreateBucketCommand } = require("@aws-sdk/client-s3");
+            const client = new S3Client({
+              endpoint: process.env.S3_ENDPOINT,
+              region: "us-east-1",
+              forcePathStyle: true,
+              credentials: {
+                accessKeyId: process.env.S3_ACCESS_KEY,
+                secretAccessKey: process.env.S3_SECRET_KEY,
+              },
+            });
+            client.send(new CreateBucketCommand({ Bucket: process.env.S3_BUCKET }))
+              .catch((error) => { console.error(error); process.exitCode = 1; });
+          '
+      - run: pnpm --filter @linkfox/api build
+      - run: pnpm --filter @linkfox/web build
+      - run: pnpm --filter @linkfox/e2e install:browsers
+
+      - name: Start API
+        env:
+          NODE_ENV: test
+          RATE_LIMIT_MAX: "1000"
+        run: pnpm --filter @linkfox/api start &
+      - name: Start Web
+        run: pnpm --filter @linkfox/web start -p 3000 &
+      - name: Wait for services
+        run: |
+          for i in {1..30}; do
+            if curl -fsS http://localhost:3001/api/v1/health/live > /dev/null && \
+               curl -fsS http://localhost:3000 > /dev/null; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+
+      - name: Register CI administrator
+        run: |
+          curl -fsS -X POST http://localhost:3001/api/v1/auth/register \
+            -H 'Content-Type: application/json' \
+            --data '{"email":"admin@neptune.local","password":"AdminNeptune2026!"}' > /dev/null
+
+      - name: Run Playwright
+        run: pnpm --filter @linkfox/e2e test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: e2e/playwright-report
+          retention-days: 7
