@@ -1,5 +1,7 @@
 # Cross-border AI Workbench
 
+[Developed with Codex: engineering case study](CODEX_BUILD_CASE_STUDY.md)
+
 A self-hostable workspace for cross-border commerce operations. It combines an agent chat, image studio, product research, listing tools, workflows and an API in a pnpm monorepo. The UI currently uses the working name **Neptune.AI**; this repository is not affiliated with LinkFox or the separate neptune.ai service.
 
 This is an application source release, not a managed service. The default `mock` providers make the interface explorable, but do **not** return live market research or paid AI output. Real external data, billing and publishing require your own provider accounts and configuration. Do not use the sample credentials outside a local development machine.
