@@ -1,9 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { abortable } from '../../common/abortable';
 
 export interface EmbeddingProvider {
   readonly name: string;
   readonly dimensions: number;
-  embed(texts: string[]): Promise<number[][]>;
+  embed(texts: string[], signal?: AbortSignal): Promise<number[][]>;
 }
 
 const VEC_DIM = 256;
@@ -22,7 +23,7 @@ const VEC_DIM = 256;
  *   - 不懂语义（"yoga mat" vs "瑜伽垫" 完全不同）
  *   - 真正生产用：替换为 bge-small / openai-text-embedding-3-small / voyage-3
  *
- * 切换方式: 改 env EMBEDDING_PROVIDER=openai / voyage / cohere，业务代码 0 改动
+ * 当前仅注册此 provider；切换生产嵌入需要实现对应 provider 并配置维度/索引迁移。
  */
 @Injectable()
 export class MockEmbeddingProvider implements EmbeddingProvider {
@@ -30,7 +31,8 @@ export class MockEmbeddingProvider implements EmbeddingProvider {
   readonly dimensions = VEC_DIM;
   private readonly logger = new Logger(MockEmbeddingProvider.name);
 
-  async embed(texts: string[]): Promise<number[][]> {
+  async embed(texts: string[], signal?: AbortSignal): Promise<number[][]> {
+    signal?.throwIfAborted();
     return texts.map((t) => this.embedOne(t));
   }
 
@@ -90,12 +92,12 @@ export class EmbeddingService {
     this.logger.log(`Embedding provider: ${this.provider.name} (${this.provider.dimensions}d)`);
   }
 
-  embed(text: string) {
-    return this.embedBatch([text]).then((r) => r[0]);
+  embed(text: string, signal?: AbortSignal) {
+    return this.embedBatch([text], signal).then((r) => r[0]);
   }
 
-  embedBatch(texts: string[]) {
-    return this.provider.embed(texts);
+  embedBatch(texts: string[], signal?: AbortSignal) {
+    return abortable(() => this.provider.embed(texts, signal), signal);
   }
 
   get dimensions() {

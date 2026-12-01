@@ -1,8 +1,15 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import Anthropic from '@anthropic-ai/sdk';
+import { z } from 'zod';
 import { RagService, RetrieveResult } from './rag.service';
 import { ModelRouterService } from '../router/model-router.service';
 import { resolveModel } from '../../common/llm-model';
+import { abortable } from '../../common/abortable';
+import { StructuredOutputService } from '../structured/structured-output.service';
+import { retrievalContext, RetrievalExecutionContext } from './retrieval-context';
+
+const PassageSchema = z.object({ passage: z.string().min(40).max(4000) });
+const ScoresSchema = z.object({ scores: z.array(z.number().min(0).max(10)).max(20) });
 
 const HYDE_MODEL = resolveModel('claude-haiku-4-5-20251001');      // 假想答案用 Haiku 够便宜够快
 const RERANK_MODEL = resolveModel('claude-haiku-4-5-20251001');    // rerank judge 也用 Haiku
@@ -51,17 +58,17 @@ export class HydeRerankService {
   constructor(
     private readonly rag: RagService,
     @Optional() private readonly router?: ModelRouterService,
+    @Optional() private readonly structured?: StructuredOutputService,
   ) {
     const key = process.env.ANTHROPIC_API_KEY;
-    this.client = key ? new Anthropic({ apiKey: key }) : null;
+    this.client = key ? new Anthropic({ apiKey: key, maxRetries: 0, timeout: 60_000, ...(process.env.ANTHROPIC_BASE_URL ? { baseURL: process.env.ANTHROPIC_BASE_URL } : {}) }) : null;
   }
 
   /**
    * HyDE + rerank 检索。
    * 主入口给 RAG 工具用 —— 当 query 是"语义问题"而不是关键词时这条管道质量最好。
    */
-  async retrieveHydeRerank(input: {
-    tenantId: string;
+  async retrieveHydeRerank(input: RetrievalExecutionContext & {
     query: string;
     tags?: string[];
     topK?: number;
@@ -70,55 +77,71 @@ export class HydeRerankService {
     hydeUsed: boolean;
     rerankUsed: boolean;
   }> {
+    input.signal?.throwIfAborted();
+    if (input.connectionId && !this.structured) throw new BadRequestException('所选模型的结构化检索服务不可用');
     this.stats.calls++;
     const topK = input.topK ?? 5;
+    const execution = retrievalContext(input);
 
     // ── Stage 1: HyDE
     let hydeAnswer: string | undefined;
     let hydeUsed = false;
-    if (this.client) {
+    if (input.connectionId || this.client) {
       try {
-        const res = await this.client.messages.create({
-          model: HYDE_MODEL,
-          max_tokens: 250,
-          system: HYDE_PROMPT,
-          messages: [{ role: 'user', content: input.query }],
-        });
-        const text = res.content.find((c) => c.type === 'text')?.text;
+        let text: string | undefined;
+        if (input.connectionId) {
+          const res = await abortable(() => this.structured!.completeZod({
+            ...execution, system: HYDE_PROMPT, user: input.query,
+            schema: PassageSchema, model: 'haiku', maxRetries: 0, reasonTag: 'hyde_query_expansion',
+          }), input.signal);
+          if (res.ok) text = res.data.passage;
+        } else {
+          const res = await abortable(() => this.client!.messages.create({
+            model: HYDE_MODEL,
+            max_tokens: 250,
+            system: HYDE_PROMPT,
+            messages: [{ role: 'user', content: input.query }],
+          }, { signal: input.signal }), input.signal);
+          text = res.content.find((c) => c.type === 'text')?.text;
+          this.router?.record({
+            model: HYDE_MODEL,
+            inputTokens: res.usage?.input_tokens ?? 0,
+            outputTokens: res.usage?.output_tokens ?? 0,
+            tenantId: input.tenantId,
+            userId: input.userId,
+            routerReason: 'hyde_query_expansion',
+          });
+        }
+        input.signal?.throwIfAborted();
         if (text && text.length > 40) {
           hydeAnswer = text;
           hydeUsed = true;
           this.stats.hydeSuccess++;
         }
-        this.router?.record({
-          model: HYDE_MODEL,
-          inputTokens: res.usage?.input_tokens ?? 0,
-          outputTokens: res.usage?.output_tokens ?? 0,
-          tenantId: input.tenantId,
-          routerReason: 'hyde_query_expansion',
-        });
-      } catch (e: any) {
-        this.logger.warn(`hyde failed: ${e.message} — falling back to naive retrieve`);
+      } catch {
+        input.signal?.throwIfAborted();
+        this.logger.warn('HyDE generation unavailable; using direct retrieval');
         this.stats.fallbacks++;
       }
     }
 
     // ── Stage 2: oversampled retrieve
-    const oversampled = await this.rag.retrieve({
-      tenantId: input.tenantId,
+    const oversampled = await abortable(() => this.rag.retrieve({
+      ...execution,
       query: input.query,
       hydeAnswer,
       tags: input.tags,
       topK: topK * RETRIEVE_OVERSAMPLE,
       floor: 0.03,
-    });
+    }), input.signal);
+    input.signal?.throwIfAborted();
     if (oversampled.length <= topK) {
       // 候选不够多 —— rerank 没意义，直接返
       return { results: oversampled, hydeUsed, rerankUsed: false };
     }
 
     // ── Stage 3: Rerank
-    if (!this.client) return { results: oversampled.slice(0, topK), hydeUsed, rerankUsed: false };
+    if (!input.connectionId && !this.client) return { results: oversampled.slice(0, topK), hydeUsed, rerankUsed: false };
     try {
       const userBlock =
         `<question>${input.query.slice(0, 1000)}</question>\n\n` +
@@ -128,21 +151,33 @@ export class HydeRerankService {
           .join('\n---\n') +
         `\n</candidates>\n\nReturn scores for all ${oversampled.length} candidates in order.`;
 
-      const res = await this.client.messages.create({
-        model: RERANK_MODEL,
-        max_tokens: 200,
-        system: RERANK_PROMPT,
-        messages: [{ role: 'user', content: userBlock }],
-      });
-      const text = res.content.find((c) => c.type === 'text')?.text ?? '';
-      const parsed = parseJsonLoose(text);
-      this.router?.record({
-        model: RERANK_MODEL,
-        inputTokens: res.usage?.input_tokens ?? 0,
-        outputTokens: res.usage?.output_tokens ?? 0,
-        tenantId: input.tenantId,
-        routerReason: 'rag_rerank',
-      });
+      let parsed: { scores: number[] } | null = null;
+      if (input.connectionId) {
+        const res = await abortable(() => this.structured!.completeZod({
+          ...execution, system: RERANK_PROMPT, user: userBlock,
+          schema: ScoresSchema, model: 'haiku', maxRetries: 0, reasonTag: 'rag_rerank',
+        }), input.signal);
+        if (res.ok) parsed = res.data;
+      } else {
+        const res = await abortable(() => this.client!.messages.create({
+          model: RERANK_MODEL,
+          max_tokens: 200,
+          system: RERANK_PROMPT,
+          messages: [{ role: 'user', content: userBlock }],
+        }, { signal: input.signal }), input.signal);
+        const text = res.content.find((c) => c.type === 'text')?.text ?? '';
+        const result = ScoresSchema.safeParse(parseJsonLoose(text));
+        if (result.success) parsed = result.data;
+        this.router?.record({
+          model: RERANK_MODEL,
+          inputTokens: res.usage?.input_tokens ?? 0,
+          outputTokens: res.usage?.output_tokens ?? 0,
+          tenantId: input.tenantId,
+          userId: input.userId,
+          routerReason: 'rag_rerank',
+        });
+      }
+      input.signal?.throwIfAborted();
 
       if (!parsed?.scores || !Array.isArray(parsed.scores) || parsed.scores.length !== oversampled.length) {
         this.logger.warn(`rerank scores invalid shape — falling back to cosine order`);
@@ -155,8 +190,9 @@ export class HydeRerankService {
         .slice(0, topK);
       this.stats.rerankSuccess++;
       return { results: reranked, hydeUsed, rerankUsed: true };
-    } catch (e: any) {
-      this.logger.warn(`rerank failed: ${e.message} — falling back to cosine order`);
+    } catch {
+      input.signal?.throwIfAborted();
+      this.logger.warn('Reranking unavailable; using retrieval order');
       this.stats.fallbacks++;
       return { results: oversampled.slice(0, topK), hydeUsed, rerankUsed: false };
     }

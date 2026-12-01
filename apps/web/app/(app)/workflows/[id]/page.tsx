@@ -96,27 +96,26 @@ export default function WorkflowEditorPage() {
     id: n.id,
     data: { tool: n.tool, label: n.label ?? TOOL_LABELS[n.tool] ?? n.tool, input: n.input ?? {} },
     position: n.position ?? { x: 100, y: 100 },
-    style: { background: '#FFFFFF', border: '1px solid #E5E0D5', borderRadius: 8, padding: 8, fontSize: 12, minWidth: 140 },
   }));
   const initialEdges = (draft.edges ?? []).map((e: any) => ({
     id: `${e.source}-${e.target}`,
     source: e.source,
     target: e.target,
     animated: true,
-    style: { stroke: 'var(--brand-color)' },
+    style: { stroke: 'rgb(var(--fg-muted) / 0.45)', strokeWidth: 1.5 },
   }));
 
   return (
-    <main className="h-full flex flex-col overflow-hidden bg-cream-100">
+    <main className="flex h-full min-h-0 flex-col gap-3 overflow-hidden bg-cream-100 p-2 sm:p-3">
       {/* 顶部细工具条 */}
-      <header className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-cream-400/60 bg-cream-50/80 backdrop-blur shrink-0 z-10">
+      <header className="material-card z-10 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-3 rounded-[20px] px-4 py-3">
         <div className="flex items-center gap-3 min-w-0">
           <Link href="/workflows" className="text-ink-400 hover:text-ink-900 text-sm flex-shrink-0">← 工作流列表</Link>
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
             aria-label="工作流名称"
-            className="font-serif text-lg sm:text-xl bg-transparent border-b border-transparent hover:border-cream-400 focus:border-claude-500 focus:outline-none px-1 min-w-0 max-w-full"
+            className="min-w-0 max-w-full rounded-full border border-transparent bg-transparent px-3 py-1 text-base font-semibold hover:border-cream-400 focus:border-claude-500 focus:outline-none sm:text-lg"
           />
         </div>
         <div className="flex gap-2 flex-shrink-0">
@@ -126,11 +125,11 @@ export default function WorkflowEditorPage() {
       </header>
 
       {/* 画布铺满剩余空间 —— 无限画布 */}
-      <div className="flex-1 min-h-0 relative">
+      <div className="material-inset relative min-h-0 flex-1 overflow-hidden rounded-[24px]">
         <WorkflowCanvas initialNodes={initialNodes} initialEdges={initialEdges} onChange={setDraft} />
 
         {run && (
-          <div className="absolute bottom-0 inset-x-0 z-30 max-h-[55%] flex flex-col bg-cream-50/97 backdrop-blur border-t border-cream-400 shadow-[0_-8px_24px_rgba(0,0,0,0.10)] animate-fade-up">
+          <div className="material-card absolute inset-x-3 bottom-3 z-30 flex max-h-[55%] flex-col overflow-hidden rounded-[24px] animate-fade-up">
             <div className="flex items-center justify-between px-4 py-2.5 border-b border-cream-300 shrink-0">
               <div className="flex items-center gap-2">
                 <h2 className="font-serif text-base">执行结果</h2>

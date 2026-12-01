@@ -1,5 +1,6 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus, Logger } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { requestPathForLog } from './request-path';
 
 /**
  * Global exception filter — emits RFC 7807 Problem Details responses.
@@ -21,6 +22,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     const res = ctx.getResponse<Response>();
     const req = ctx.getRequest<Request & { id?: string }>();
     if (!req || !res) throw exception;
+    const path = requestPathForLog(req.originalUrl ?? req.url);
 
     let status: number = HttpStatus.INTERNAL_SERVER_ERROR;
     let title = 'Internal Server Error';
@@ -48,22 +50,32 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       detail = process.env.NODE_ENV === 'production' ? 'Internal server error' : exception.message;
     }
 
+    // Nest's default missing-route message embeds the complete request target,
+    // including query tokens, independently of the instance/log path above.
+    if (status === 404 && detail?.startsWith(`Cannot ${req.method} `)) {
+      detail = `Cannot ${req.method} ${path}`;
+    }
+
     const problem = {
       type: `https://neptune.ai/errors/${status}`,
       title,
       status,
       detail,
-      instance: req.url,
+      instance: path,
       traceId: req.id,
       ...extra,
     };
 
     if (status >= 500) {
-      this.logger.error(`${req.method} ${req.url} → ${status}  ${detail ?? title}`, exception instanceof Error ? exception.stack : undefined);
+      this.logger.error(`${req.method} ${path} → ${status}  ${detail ?? title}`, exception instanceof Error ? exception.stack : undefined);
     } else if (status >= 400) {
-      this.logger.warn(`${req.method} ${req.url} → ${status}  ${detail ?? title}`);
+      this.logger.warn(`${req.method} ${path} → ${status}  ${detail ?? title}`);
     }
 
+    // SSE/download handlers may fail after committing headers, or after the
+    // client disconnects. Writing a second JSON response would itself throw.
+    if (res.destroyed || res.writableEnded) return;
+    if (res.headersSent) { res.end(); return; }
     res.status(status).type('application/problem+json').json(problem);
   }
 }

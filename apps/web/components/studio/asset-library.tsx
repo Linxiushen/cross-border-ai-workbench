@@ -180,7 +180,7 @@ function AssetCard({
       <span
         className={`absolute top-1 left-1 px-1 py-px text-[9px] rounded font-medium uppercase tracking-wider ${
           a.origin === 'upload'
-            ? 'bg-ink-900/80 text-cream-50'
+            ? 'bg-scrim/80 text-white'
             : a.origin === 'generated'
               ? 'bg-claude-orange text-white'
               : 'bg-emerald-500 text-white'

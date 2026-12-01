@@ -51,6 +51,9 @@ export class SpawnSubagentTool implements MCPTool {
       kind: input.kind,
       task: input.task,
       parentConversationId: ctx.conversationId,
+      agentRunId: ctx.agentRunId,
+      assertRunActive: ctx.assertRunActive,
+      signal: ctx.signal,
     });
 
     return {

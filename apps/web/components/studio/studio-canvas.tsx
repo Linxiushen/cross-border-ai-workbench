@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ReactFlow, ReactFlowProvider, addEdge, applyNodeChanges, applyEdgeChanges,
-  Background, Controls, MiniMap,
+  Background, Controls, MiniMap, useReactFlow,
   type Node, type Edge, type Connection, type NodeChange, type EdgeChange,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
@@ -67,6 +67,7 @@ function CanvasInner({
 }: Props) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [dropHot, setDropHot] = useState(false);
+  const { screenToFlowPosition } = useReactFlow();
 
   // 把外部回调注入到每个 node 的 data —— ReactFlow 只渲染 data
   const renderedNodes: StudioNode[] = useMemo(() => {
@@ -98,12 +99,10 @@ function CanvasInner({
     if (c.source === c.target) return;
     // 限制:每个 target 只接 1 个 source(简化数据流;多 source 留给将来扩展)
     const filtered = edges.filter((e) => e.target !== c.target);
-    onEdges(addEdge({ ...c, animated: true, style: { stroke: 'var(--brand-color)', strokeWidth: 1.5 } }, filtered));
+    onEdges(addEdge({ ...c, animated: true, style: { stroke: 'rgb(var(--fg-muted) / 0.45)', strokeWidth: 1.5 } }, filtered));
   }, [edges, onEdges]);
 
-  // 把屏幕拖入位置映射到 ReactFlow 内部坐标(简化:直接用屏幕 - wrapper 偏移)
-  // 实际 ReactFlow 视口缩放/平移由内部 react-flow-renderer 处理;这里不做精确换算,
-  // 落到 canvas 大致中央,新节点位置稍微错开避免重叠。
+  // Screen coordinates must pass through the current pan/zoom transform.
   function onDragOver(e: React.DragEvent) {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
@@ -125,24 +124,24 @@ function CanvasInner({
     if (!code) return;
     const meta = FEATURES.find((f) => f.code === code);
     if (!meta) return;
-    const r = wrapperRef.current!.getBoundingClientRect();
+    const position = screenToFlowPosition({ x: e.clientX, y: e.clientY });
     onDropFeature(
       { presetId: presetId || undefined, featureCode: meta.code },
-      { x: e.clientX - r.left - 130, y: e.clientY - r.top - 60 },
+      { x: position.x - 140, y: position.y - 40 },
     );
   }
 
   return (
     <div
       ref={wrapperRef}
-      className={`flex-1 relative min-h-0 ${dropHot ? 'ring-4 ring-inset ring-claude-orange/40' : ''}`}
+      className={`relative min-h-0 min-w-0 flex-1 ${dropHot ? 'ring-4 ring-inset ring-claude-orange/40' : ''}`}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
       {dropHot && (
         <div className="absolute inset-0 z-30 flex items-center justify-center pointer-events-none">
-          <div className="px-5 py-3 rounded-xl bg-claude-orange text-white text-sm font-medium shadow-lift inline-flex items-center gap-2">
+          <div className="px-5 py-3 rounded-full bg-ink-900 text-white text-sm font-medium shadow-lift inline-flex items-center gap-2">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <line x1="12" y1="5" x2="12" y2="19" />
               <polyline points="19 12 12 19 5 12" />
@@ -162,22 +161,23 @@ function CanvasInner({
         onNodeClick={(_, n) => onSelect(n.id)}
         onPaneClick={() => onSelect(null)}
         fitView
+        fitViewOptions={{ maxZoom: 1, padding: '48px' }}
         proOptions={{ hideAttribution: true }}
         deleteKeyCode={['Backspace', 'Delete']}
         nodesDraggable
         nodesConnectable
       >
-        <Background gap={20} color="#E5E0D5" />
-        <Controls showInteractive={false} className="!shadow-soft" />
+        <Background gap={24} size={1.3} color="var(--canvas-grid)" />
+        <Controls showInteractive={false} fitViewOptions={{ maxZoom: 1, padding: '48px' }} className="!overflow-hidden !rounded-2xl !border !border-white !shadow-card" />
         <MiniMap
           pannable
           zoomable
-          maskColor="rgba(229,224,213,0.55)"
+          maskColor="var(--canvas-mask)"
           nodeColor={(n) => {
             const cat = (n.data as ImageNodeData).category;
-            return cat === 'product' ? '#CC785C' : cat === 'model' ? '#7c3aed' : cat === 'video' ? '#d97706' : '#0d9488';
+            return cat === 'product' ? '#0F8F6F' : cat === 'model' ? '#7c3aed' : cat === 'video' ? '#d97706' : '#0d9488';
           }}
-          className="!bg-cream-50/95 !rounded-md !border !border-cream-400"
+          className="!bg-white/95 !rounded-2xl !border !border-white !shadow-card max-sm:!hidden"
         />
       </ReactFlow>
 

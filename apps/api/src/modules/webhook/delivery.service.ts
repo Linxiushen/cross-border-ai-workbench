@@ -11,6 +11,7 @@ import { isIP } from 'node:net';
 import { promises as dns } from 'node:dns';
 import { PrismaService } from '../../common/prisma.service';
 import { AlertService } from '../alert/alert.service';
+import { WebhookHttpService } from './webhook-http.service';
 
 /* ──────────────────────────── Constants ──────────────────────────── */
 
@@ -191,6 +192,7 @@ export class DeliveryService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly http: WebhookHttpService,
     @Optional() private readonly alerts?: AlertService,
   ) {}
 
@@ -777,31 +779,18 @@ export class DeliveryService {
     const bodyStr = JSON.stringify(args.payload);
     const sig = `t=${ts},${SIGNATURE_VERSION}=${hmac(args.secret, `${ts}.${bodyStr}`)}`;
 
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
-
     try {
-      const res = await fetch(args.url, {
-        method: 'POST',
-        headers: {
+      const res = await this.http.post(args.url, {
           'Content-Type': 'application/json',
           'User-Agent': 'Neptune-Webhook/1.0',
           'X-Neptune-Event': args.eventType,
           'X-Neptune-Delivery': args.deliveryId,
           'X-Neptune-Attempt': String(args.attempt),
           'X-Neptune-Signature': sig,
-        },
-        body: bodyStr,
-        signal: ctrl.signal,
-        redirect: 'manual',
-      });
-      const text = (await safeReadText(res)).slice(0, 4000);
-      return { ok: res.status >= 200 && res.status < 300, status: res.status, body: text };
-    } catch (e) {
-      const message = (e as Error)?.message ?? 'unknown error';
-      return { ok: false, status: 0, body: `network error: ${message}` };
-    } finally {
-      clearTimeout(timer);
+      }, bodyStr, FETCH_TIMEOUT_MS);
+      return { ok: res.status >= 200 && res.status < 300, status: res.status, body: res.body };
+    } catch {
+      return { ok: false, status: 0, body: 'Webhook request failed' };
     }
   }
 
@@ -944,14 +933,6 @@ function generateSecret(): string {
 
 function hmac(secret: string, payload: string): string {
   return createHmac('sha256', secret).update(payload).digest('hex');
-}
-
-async function safeReadText(res: Response): Promise<string> {
-  try {
-    return await res.text();
-  } catch {
-    return '';
-  }
 }
 
 /**

@@ -25,11 +25,15 @@ abstract class MCPBackedAction implements WorkflowAction {
   constructor(@Optional() protected readonly registry?: MCPRegistry) {}
 
   async execute(params: Record<string, any>, ctx: ActionContext): Promise<ActionResult> {
+    ctx.signal?.throwIfAborted();
     if (!this.registry) throw new Error('MCPRegistry unavailable');
     const tool = this.registry.get(this.toolName);
     const r = await tool.execute(params, {
       tenantId: ctx.tenantId,
       userId: ctx.userId,
+      signal: ctx.signal,
+      modelConnectionId: ctx.modelConnectionId,
+      modelId: ctx.modelId,
       conversationId: undefined,
       emit: ctx.emit
         ? (e) => {
@@ -44,6 +48,7 @@ abstract class MCPBackedAction implements WorkflowAction {
           }
         : undefined,
     } as any);
+    ctx.signal?.throwIfAborted();
     return {
       outputs: { ...r.output, artifacts: r.artifacts },
       creditsCharged: r.creditsCharged,

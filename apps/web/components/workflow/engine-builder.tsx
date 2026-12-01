@@ -90,7 +90,7 @@ function EngineNode({ data, selected }: NodeProps) {
   const ring = st ? st.ring : errCount > 0 ? '#dc2626' : warnCount > 0 ? '#d97706' : selected ? color : 'transparent';
   return (
     <div
-      className="rounded-lg border-2 bg-white px-3 py-2 min-w-[150px] shadow-soft"
+      className="material-card min-w-[180px] rounded-[20px] border px-4 py-3"
       style={{ borderColor: color, boxShadow: ring !== 'transparent' ? `0 0 0 2px ${ring}55` : undefined }}
     >
       <Handle type="target" position={Position.Left} className="!w-2 !h-2 !border-white" style={{ background: color }} />
@@ -116,11 +116,12 @@ function StickyNode({ data, selected }: NodeProps) {
       className="rounded-md px-2.5 py-2 min-w-[160px] max-w-[260px] border border-amber-300"
       style={{
         background: d.def.colorOverride || '#fef9c3',
+        color: '#3c332b',
         boxShadow: selected ? '0 0 0 2px #d9775755' : '0 1px 2px rgba(0,0,0,0.06)',
       }}
     >
-      <div className="text-[9px] uppercase tracking-wider font-mono text-amber-700 mb-0.5">便签</div>
-      <div className="text-[12px] text-ink-700 whitespace-pre-wrap leading-snug">{text}</div>
+      <div className="text-[9px] uppercase tracking-wider font-mono text-[#835d24] mb-0.5">便签</div>
+      <div className="text-[12px] whitespace-pre-wrap leading-snug">{text}</div>
     </div>
   );
 }
@@ -457,9 +458,9 @@ function CanvasInner({
   const selectedEdge = edges.find((e) => e.id === selEdge);
 
   return (
-    <div className="flex flex-col h-[calc(100vh-230px)] min-h-[460px] gap-2">
+    <div className="flex h-full min-h-0 flex-col gap-3">
       {/* 工具栏:校验汇总 / 撤销重做 / 自动布局 / 便签 / dirty 圆点 */}
-      <div className="flex items-center gap-2 px-1 text-xs">
+      <div className="material-card flex shrink-0 flex-wrap items-center gap-2 rounded-[20px] px-4 py-3 text-xs">
         {!readOnly && (
           <>
             <button
@@ -528,7 +529,7 @@ function CanvasInner({
       <div className="flex flex-1 gap-3 min-h-0">
         {/* 调色板 */}
         {!readOnly && (
-          <aside className="w-44 shrink-0 bg-cream-50 border border-cream-400 rounded-xl p-2.5 overflow-y-auto flex flex-col">
+          <aside className="material-card flex w-48 shrink-0 flex-col overflow-y-auto rounded-[24px] p-4">
             <div className="text-[10px] uppercase tracking-wider text-ink-400 mb-2">节点目录</div>
             <input
               value={paletteQuery}
@@ -564,7 +565,7 @@ function CanvasInner({
         )}
 
         {/* 画布 */}
-        <div className="flex-1 border border-cream-400 rounded-xl overflow-hidden bg-white relative">
+        <div className="material-inset relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-[24px]">
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -585,7 +586,7 @@ function CanvasInner({
             fitView
             proOptions={{ hideAttribution: true }}
           >
-            <Background gap={16} color="#e7e2d6" />
+            <Background gap={24} size={1.3} color="var(--canvas-grid)" />
             <Controls showInteractive={false} />
             <MiniMap
               nodeColor={(n) => (n.data as RFData).def.colorOverride || colorOf((n.data as RFData).def.type)}
@@ -644,7 +645,7 @@ function CanvasInner({
         </div>
 
         {/* 检查器 */}
-        <aside className="w-72 shrink-0 bg-cream-50 border border-cream-400 rounded-xl p-3 overflow-y-auto">
+        <aside className="material-card w-72 shrink-0 overflow-y-auto rounded-[24px] p-4">
           {selectedNode ? (
             <NodeInspector
               key={selectedNode.id}

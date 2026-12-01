@@ -1,4 +1,4 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { RagService, RetrieveResult } from './rag.service';
@@ -6,6 +6,8 @@ import { HydeRerankService } from './hyde-rerank.service';
 import { ModelRouterService } from '../router/model-router.service';
 import { StructuredOutputService } from '../structured/structured-output.service';
 import { resolveModel } from '../../common/llm-model';
+import { abortable } from '../../common/abortable';
+import { retrievalContext, RetrievalExecutionContext } from './retrieval-context';
 
 const JudgeSchema = z.object({
   verdict: z.enum(['ok', 'weak', 'irrelevant']),
@@ -78,15 +80,14 @@ export class CragService {
     @Optional() private readonly structured?: StructuredOutputService,
   ) {
     const key = process.env.ANTHROPIC_API_KEY;
-    this.client = key ? new Anthropic({ apiKey: key }) : null;
+    this.client = key ? new Anthropic({ apiKey: key, maxRetries: 0, timeout: 60_000, ...(process.env.ANTHROPIC_BASE_URL ? { baseURL: process.env.ANTHROPIC_BASE_URL } : {}) }) : null;
   }
 
   /**
    * 主入口: corrective retrieval.
    * 返回结构里包含 `confidence` 让调用方知道结果可不可信。
    */
-  async retrieve(input: {
-    tenantId: string;
+  async retrieve(input: RetrievalExecutionContext & {
     query: string;
     tags?: string[];
     topK?: number;
@@ -97,16 +98,20 @@ export class CragService {
     rewrites?: string[];
     judgeVerdict?: 'ok' | 'weak' | 'irrelevant';
   }> {
+    input.signal?.throwIfAborted();
+    if (input.connectionId && !this.structured) throw new BadRequestException('所选模型的结构化检索服务不可用');
     this.stats.calls++;
     const topK = input.topK ?? 5;
+    const execution = retrievalContext(input);
 
     // ── Step 1: 正常 HyDE+rerank
-    const initial = await this.hyde.retrieveHydeRerank({
-      tenantId: input.tenantId,
+    const initial = await abortable(() => this.hyde.retrieveHydeRerank({
+      ...execution,
       query: input.query,
       tags: input.tags,
       topK,
-    });
+    }), input.signal);
+    input.signal?.throwIfAborted();
 
     if (initial.results.length === 0) {
       this.stats.judgeIrrelevant++;
@@ -120,8 +125,9 @@ export class CragService {
 
     // 分数较 OK 时仍让 judge 评一下，避免 cosine 高但语义错配的边角情况
     let verdict: 'ok' | 'weak' | 'irrelevant' = 'ok';
-    if (this.client && !needCorrective) {
-      verdict = await this.judge(input.query, initial.results).catch(() => 'ok');
+    if ((input.connectionId || this.client) && !needCorrective) {
+      verdict = await this.judge(input.query, initial.results, execution).catch(() => { input.signal?.throwIfAborted(); return 'ok' as const; });
+      input.signal?.throwIfAborted();
       if (verdict === 'ok') this.stats.judgeOk++;
       else if (verdict === 'weak') this.stats.judgeWeak++;
       else this.stats.judgeIrrelevant++;
@@ -136,7 +142,8 @@ export class CragService {
 
     // ── Step 3: Corrective —— query rewrite + 多源 merge
     this.stats.correctiveTriggered++;
-    const rewrites = await this.rewriteQuery(input.query).catch(() => []);
+    const rewrites = await this.rewriteQuery(input.query, execution).catch(() => { input.signal?.throwIfAborted(); return []; });
+    input.signal?.throwIfAborted();
     if (rewrites.length === 0) {
       // rewrite 失败，返原始结果带低置信度
       this.stats.lowConfidenceReturned++;
@@ -152,20 +159,23 @@ export class CragService {
     const merged = new Map<string, RetrieveResult>();
     for (const r of initial.results) merged.set(r.chunkId, r);
     for (const rq of rewrites) {
+      input.signal?.throwIfAborted();
       try {
-        const res = await this.rag.retrieve({
-          tenantId: input.tenantId,
+        const res = await abortable(() => this.rag.retrieve({
+          ...execution,
           query: rq,
           tags: input.tags,
           topK: topK * 2,
           floor: 0.05,
-        });
+        }), input.signal);
+        input.signal?.throwIfAborted();
         for (const r of res) {
           const existing = merged.get(r.chunkId);
           if (!existing || r.score > existing.score) merged.set(r.chunkId, r);
         }
-      } catch (e: any) {
-        this.logger.debug(`rewrite retrieve failed for '${rq}': ${e.message}`);
+      } catch {
+        input.signal?.throwIfAborted();
+        this.logger.debug('Rewritten query retrieval unavailable');
       }
     }
 
@@ -175,9 +185,10 @@ export class CragService {
 
     // 第二次 judge 看 corrective 是否真的改善了
     let finalVerdict: 'ok' | 'weak' | 'irrelevant' = 'weak';
-    if (this.client && reranked.length > 0) {
-      finalVerdict = await this.judge(input.query, reranked).catch(() => 'weak');
+    if ((input.connectionId || this.client) && reranked.length > 0) {
+      finalVerdict = await this.judge(input.query, reranked, execution).catch(() => { input.signal?.throwIfAborted(); return 'weak' as const; });
     }
+    input.signal?.throwIfAborted();
     const improved = finalVerdict === 'ok';
     if (improved) this.stats.correctiveImproved++;
     else this.stats.lowConfidenceReturned++;
@@ -191,7 +202,8 @@ export class CragService {
     };
   }
 
-  private async judge(query: string, results: RetrieveResult[]): Promise<'ok' | 'weak' | 'irrelevant'> {
+  private async judge(query: string, results: RetrieveResult[], execution: RetrievalExecutionContext): Promise<'ok' | 'weak' | 'irrelevant'> {
+    execution.signal?.throwIfAborted();
     const userBlock =
       `<question>${query.slice(0, 800)}</question>\n\n` +
       `<passages>\n` +
@@ -199,24 +211,28 @@ export class CragService {
       `\n</passages>`;
 
     if (this.structured) {
-      const r = await this.structured.completeZod({
+      const r = await abortable(() => this.structured!.completeZod({
+        ...execution,
         system: JUDGE_PROMPT,
         user: userBlock,
         model: 'haiku',
         reasonTag: 'crag_judge',
+        maxRetries: 0,
         schema: JudgeSchema,
-      });
+      }), execution.signal);
+      execution.signal?.throwIfAborted();
       return r.ok ? r.data.verdict : 'ok';
     }
 
     // Fallback path
-    if (!this.client) return 'ok';
-    const res = await this.client.messages.create({
+    if (execution.connectionId || !this.client) return 'ok';
+    const res = await abortable(() => this.client!.messages.create({
       model: JUDGE_MODEL,
       max_tokens: 100,
       system: JUDGE_PROMPT,
       messages: [{ role: 'user', content: userBlock }],
-    });
+    }, { signal: execution.signal }), execution.signal);
+    execution.signal?.throwIfAborted();
     const text = res.content.find((c) => c.type === 'text')?.text ?? '';
     const parsed = parseJsonLoose(text);
     this.router?.record({
@@ -224,20 +240,26 @@ export class CragService {
       inputTokens: res.usage?.input_tokens ?? 0,
       outputTokens: res.usage?.output_tokens ?? 0,
       routerReason: 'crag_judge_fallback',
+      tenantId: execution.tenantId,
+      userId: execution.userId,
     });
     const v = parsed?.verdict;
     return v === 'ok' || v === 'weak' || v === 'irrelevant' ? v : 'ok';
   }
 
-  private async rewriteQuery(query: string): Promise<string[]> {
+  private async rewriteQuery(query: string, execution: RetrievalExecutionContext): Promise<string[]> {
+    execution.signal?.throwIfAborted();
     if (this.structured) {
-      const r = await this.structured.completeZod({
+      const r = await abortable(() => this.structured!.completeZod({
+        ...execution,
         system: REWRITE_PROMPT,
         user: `Question: ${query.slice(0, 400)}`,
         model: 'haiku',
         reasonTag: 'crag_rewrite',
+        maxRetries: 0,
         schema: RewriteSchema,
-      });
+      }), execution.signal);
+      execution.signal?.throwIfAborted();
       if (r.ok) {
         return r.data.queries
           .filter((q) => q.length > 3 && q.length < 200)
@@ -246,13 +268,14 @@ export class CragService {
     }
 
     // Fallback path
-    if (!this.client) return [];
-    const res = await this.client.messages.create({
+    if (execution.connectionId || !this.client) return [];
+    const res = await abortable(() => this.client!.messages.create({
       model: REWRITE_MODEL,
       max_tokens: 200,
       system: REWRITE_PROMPT,
       messages: [{ role: 'user', content: `Question: ${query.slice(0, 400)}` }],
-    });
+    }, { signal: execution.signal }), execution.signal);
+    execution.signal?.throwIfAborted();
     const text = res.content.find((c) => c.type === 'text')?.text ?? '';
     const parsed = parseJsonLoose(text);
     this.router?.record({
@@ -260,6 +283,8 @@ export class CragService {
       inputTokens: res.usage?.input_tokens ?? 0,
       outputTokens: res.usage?.output_tokens ?? 0,
       routerReason: 'crag_rewrite_fallback',
+      tenantId: execution.tenantId,
+      userId: execution.userId,
     });
     if (!parsed?.queries || !Array.isArray(parsed.queries)) return [];
     return parsed.queries

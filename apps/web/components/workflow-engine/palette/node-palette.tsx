@@ -103,19 +103,20 @@ export function NodePalette({ catalog, onAdd, onDragStart, className }: Props) {
   return (
     <aside
       className={
-        'flex flex-col bg-cream-50 border border-cream-400 rounded-xl overflow-hidden ' +
+        'material-card flex min-h-0 flex-col rounded-[24px] overflow-hidden ' +
         (className ?? '')
       }
     >
-      <div className="p-2.5 border-b border-cream-400 bg-white/60">
-        <div className="text-[10px] uppercase tracking-eyebrow text-ink-400 mb-1.5">节点目录</div>
+      <div className="px-4 pb-3 pt-4">
+        <div className="mb-3 text-sm font-semibold text-ink-800">节点目录</div>
         <div className="relative">
           <input
             ref={inputRef}
             value={query}
+            aria-label="搜索工作流节点"
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索节点…  Ctrl/⌘+/"
-            className="w-full border border-cream-400 rounded px-2 py-1.5 text-xs outline-none focus:border-claude-orange focus:shadow-ringClaude bg-white"
+            placeholder="搜索节点…"
+            className="material-inset h-10 w-full rounded-full border border-transparent px-3 text-xs outline-none focus:border-claude-orange focus:shadow-ringClaude"
           />
           {query && (
             <button
@@ -131,7 +132,7 @@ export function NodePalette({ catalog, onAdd, onDragStart, className }: Props) {
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-2 space-y-3">
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 pb-4">
         {filtered.length === 0 ? (
           <div className="text-[11px] text-ink-400 px-1">无匹配节点</div>
         ) : (
@@ -154,7 +155,7 @@ export function NodePalette({ catalog, onAdd, onDragStart, className }: Props) {
                   <span className="text-ink-300">{isCollapsed ? '▸' : '▾'}</span>
                 </button>
                 {!isCollapsed && (
-                  <div className="space-y-1">
+                  <div className="space-y-2">
                     {g.items.map((it) => (
                       <PaletteItem
                         key={it.type}
@@ -184,6 +185,7 @@ function PaletteItem({
   onAdd: () => void; onDragStart: () => void;
 }) {
   const color = paletteColorOf(type);
+  const category = paletteCategoryOf(type);
   return (
     <button
       type="button"
@@ -195,7 +197,7 @@ function PaletteItem({
         onDragStart();
       }}
       title={description || label}
-      className="w-full text-left text-xs px-2 py-1.5 rounded border border-cream-400 bg-white hover:border-ink-300 hover:shadow-soft active:bg-cream-100 transition-colors flex items-center gap-2 group"
+      className={`group flex w-full items-center gap-2 rounded-2xl border border-white/70 px-3 py-3 text-left text-xs transition-shadow hover:shadow-soft ${category === 'agentic' || category === 'llm' ? 'tone-lavender' : category === 'control' ? 'tone-butter' : category === 'data' ? 'tone-mint' : 'tone-peach'}`}
     >
       <span
         className="w-1.5 h-1.5 rounded-full flex-shrink-0"

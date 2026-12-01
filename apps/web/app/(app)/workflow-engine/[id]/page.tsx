@@ -6,6 +6,7 @@ import dynamic from 'next/dynamic';
 import { workflowEngineApi, fmtDateTime, type WfValidationResult } from '@/lib/api-ext';
 import { toast } from '@/components/ui/toast';
 import { friendlyError } from '@/lib/error-message';
+import { createLatestTaskRunner } from '@/lib/latest-request';
 import type { EngineDefinition, NodeIssues } from '@/components/workflow/engine-builder';
 import { STEP_STATUS } from '@/lib/workflow-engine-meta';
 import { CanvasSkeleton } from '@/components/skeleton';
@@ -68,6 +69,14 @@ export default function WorkflowDetailPage() {
   const [draft, setDraft] = useState<EngineDefinition | null>(null);
   const [validation, setValidation] = useState<WfValidationResult | null>(null);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const validationRunner = useMemo(
+    () => createLatestTaskRunner<EngineDefinition, WfValidationResult>(
+      (definition, signal) => workflowEngineApi.validate(definition, { signal }),
+      setValidation,
+    ),
+    [],
+  );
 
   const load = useCallback(() => {
     workflowEngineApi.get(id).then(setWf).catch(() => {});
@@ -80,37 +89,58 @@ export default function WorkflowDetailPage() {
     return wf?.versions?.find((v: any) => v.version === wf.activeVersion)?.definition ?? wf?.versions?.[0]?.definition;
   }, [wf]);
 
-  // 编辑时:防抖校验
-  const timer = useRef<any>(null);
-  const validateNow = useCallback((def: EngineDefinition) => {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      workflowEngineApi.validate(def).then(setValidation).catch(() => {});
-    }, 450);
-  }, []);
+  useEffect(() => () => validationRunner.cancel(), [id, validationRunner]);
 
   const startEdit = () => {
     const base = committed ?? { nodes: [], edges: [] };
     setDraft(JSON.parse(JSON.stringify(base)));
+    setValidation(null);
     setEditing(true);
     setActiveRun(null);
-    workflowEngineApi.validate(base).then(setValidation).catch(() => {});
+    void validationRunner.run(base);
   };
-  const cancelEdit = () => { setEditing(false); setDraft(null); setValidation(null); };
+  const cancelEdit = () => {
+    if (savingRef.current) return;
+    validationRunner.cancel();
+    setEditing(false);
+    setDraft(null);
+    setValidation(null);
+  };
 
-  const onDraftChange = useCallback((def: EngineDefinition) => { setDraft(def); validateNow(def); }, [validateNow]);
+  const onDraftChange = useCallback((def: EngineDefinition) => {
+    if (savingRef.current) return;
+    setDraft(def);
+    setValidation(null);
+    validationRunner.schedule(def, 450);
+  }, [validationRunner]);
 
   const save = async () => {
-    if (!draft) return;
-    if (validation && !validation.ok) { toast.error('还有错误,请先修复再保存'); return; }
+    if (!draft || savingRef.current) return;
+    const snapshot = draft;
+    savingRef.current = true;
     setSaving(true);
+    setValidation(null);
     try {
-      await workflowEngineApi.updateDef(id, draft);
+      const outcome = await validationRunner.run(snapshot);
+      if (outcome.status === 'stale') return;
+      if (outcome.status === 'failed') {
+        toast.error(`校验失败: ${friendlyError(outcome.error)}`);
+        return;
+      }
+      if (!outcome.value.ok) {
+        toast.error('还有错误,请先修复再保存');
+        return;
+      }
+      await workflowEngineApi.updateDef(id, snapshot);
       toast.success('已保存新版本');
+      validationRunner.cancel();
       setEditing(false); setDraft(null); setValidation(null);
       load();
     } catch (e: any) { toast.error(friendlyError(e)); }
-    finally { setSaving(false); }
+    finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
   const runNow = async () => {
@@ -146,21 +176,21 @@ export default function WorkflowDetailPage() {
   const warnCount = validation?.warnings.length ?? 0;
 
   return (
-    <div className="h-full flex flex-col overflow-hidden bg-cream-100">
+    <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden bg-cream-100 p-2 sm:p-3">
       {/* 顶部细工具条 */}
-      <header className="flex items-center justify-between gap-3 px-4 py-2 border-b border-cream-400/60 bg-cream-50/80 backdrop-blur shrink-0 z-10">
+      <header className="material-card z-10 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-3 rounded-[20px] px-4 py-3">
         <div className="flex items-center gap-3 min-w-0">
           <button onClick={() => router.push('/workflow-engine')} className="text-sm text-ink-500 hover:text-ink-900 flex-shrink-0">← 返回</button>
           <h1 className="text-base sm:text-lg font-semibold flex items-center gap-2 min-w-0">
             <span className="truncate">{wf.name}</span>
-            <span className="text-xs px-1.5 py-0.5 rounded bg-cream-200 flex-shrink-0">{wf.status}</span>
+            <span className="tone-mint shrink-0 rounded-full px-2.5 py-1 text-[10px] font-medium text-ink-600">{wf.status}</span>
           </h1>
           {wf.description && <p className="hidden lg:block text-sm text-ink-500 truncate max-w-xs">{wf.description}</p>}
         </div>
         <div className="flex items-center gap-3 flex-wrap">
           <PresenceAvatars resourceType="workflow" resourceId={id} />
           {!editing && (
-            <button onClick={() => setShowRuns((v) => !v)} className="text-sm border border-ink-200 px-3 py-1.5 rounded hover:bg-cream-50">
+            <button onClick={() => setShowRuns((v) => !v)} className="rounded-full border border-cream-400 px-3 py-2 text-xs text-ink-600 hover:bg-cream-50">
               运行历史{runs.length ? ` (${runs.length})` : ''}
             </button>
           )}
@@ -168,14 +198,14 @@ export default function WorkflowDetailPage() {
           <div className="hidden md:flex gap-2">
             {editing ? (
               <>
-                <button onClick={cancelEdit} className="text-sm border border-ink-200 px-3 py-1.5 rounded hover:bg-cream-50">取消</button>
-                <button onClick={save} disabled={saving || errCount > 0} className="bg-claude-orange text-white px-4 py-1.5 rounded text-sm disabled:opacity-50">{saving ? '保存中…' : '保存'}</button>
+                <button onClick={cancelEdit} disabled={saving} className="rounded-full border border-cream-400 px-4 py-2 text-xs hover:bg-cream-50 disabled:opacity-50">取消</button>
+                <button onClick={save} disabled={saving || errCount > 0} className="material-button rounded-full bg-ink-900 px-5 py-2 text-xs font-medium text-white disabled:opacity-50">{saving ? '保存中…' : '保存'}</button>
               </>
             ) : (
               <>
-                <button onClick={startEdit} className="text-sm border border-ink-200 px-3 py-1.5 rounded hover:bg-cream-50">✎ 编辑</button>
-                {wf.status !== 'active' && <button onClick={activate} className="text-sm border border-ink-200 px-3 py-1.5 rounded hover:bg-cream-50">激活</button>}
-                <button onClick={runNow} disabled={running} className="bg-claude-orange text-white px-4 py-1.5 rounded text-sm disabled:opacity-50">{running ? '运行中…' : '▶ 立即运行'}</button>
+                <button onClick={startEdit} className="rounded-full border border-cream-400 px-4 py-2 text-xs hover:bg-cream-50">✎ 编辑</button>
+                {wf.status !== 'active' && <button onClick={activate} className="rounded-full border border-cream-400 px-4 py-2 text-xs hover:bg-cream-50">激活</button>}
+                <button onClick={runNow} disabled={running} className="material-button rounded-full bg-ink-900 px-5 py-2 text-xs font-medium text-white disabled:opacity-50">{running ? '运行中…' : '▶ 立即运行'}</button>
               </>
             )}
           </div>
@@ -183,9 +213,9 @@ export default function WorkflowDetailPage() {
       </header>
 
       {/* 细横幅:移动端只读提示 */}
-      <div className="md:hidden px-4 pt-2 shrink-0">
-        <div className="rounded-lg border border-claude-orange/30 bg-claude-orange/5 px-3 py-2 text-xs text-ink-700">
-          <strong className="font-semibold text-claude-orange">在桌面端打开以编辑</strong>
+      <div className="shrink-0 md:hidden">
+        <div className="tone-lavender rounded-2xl px-4 py-3 text-xs text-ink-700">
+          <strong className="font-semibold text-ink-800">在桌面端打开以编辑</strong>
           <span className="ml-2 text-ink-500">移动端为只读预览,可缩放/平移查看 DAG.</span>
         </div>
       </div>
@@ -215,13 +245,13 @@ export default function WorkflowDetailPage() {
       )}
 
       {/* 画布铺满剩余空间 —— 无限画布 */}
-      <div className="flex-1 min-h-0 relative mt-2">
+      <div className="relative min-h-0 flex-1 [&>div]:p-0">
         <EngineBuilder
           key={`${id}-${editing ? 'edit' : 'view'}-${isMobile ? 'm' : 'd'}-${activeRun?.id ?? wf.activeVersion}`}
           catalog={catalog}
           definition={shown}
-          readOnly={!editing || isMobile}
-          onChange={editing && !isMobile ? onDraftChange : undefined}
+          readOnly={!editing || isMobile || saving}
+          onChange={editing && !isMobile && !saving ? onDraftChange : undefined}
           runStatus={editing ? undefined : runStatus}
           issuesByNode={issuesByNode}
           validation={editing ? validation : null}

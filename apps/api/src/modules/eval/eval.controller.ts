@@ -1,6 +1,7 @@
-import { Body, Controller, Get, OnModuleInit, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, OnModuleInit, Param, Post, Res, UseGuards } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsArray, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 import { EvalService } from './eval.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, AuthUser } from '../../common/current-user.decorator';
@@ -12,7 +13,9 @@ class CreateDatasetDto {
 }
 
 class RunDto {
-  @IsString() datasetId!: string;
+  @IsString() @IsNotEmpty() datasetId!: string;
+  @IsString() @IsNotEmpty() @MaxLength(200) connectionId!: string;
+  @IsOptional() @IsString() @MaxLength(200) modelId?: string;
 }
 
 @ApiTags('eval')
@@ -33,12 +36,18 @@ export class EvalController implements OnModuleInit {
 
   @Post('datasets')
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateDatasetDto) {
-    return this.evalSvc.createDataset({ tenantId: user.tenantId, ...dto });
+    return this.evalSvc.createDataset({ name: dto.name, description: dto.description, cases: dto.cases, tenantId: user.tenantId });
   }
 
   @Post('run')
-  run(@CurrentUser() user: AuthUser, @Body() dto: RunDto) {
-    return this.evalSvc.run({ tenantId: user.tenantId, userId: user.userId, datasetId: dto.datasetId });
+  async run(@CurrentUser() user: AuthUser, @Body() dto: RunDto, @Res({ passthrough: true }) res: Response) {
+    const ctrl = new AbortController();
+    const abort = () => ctrl.abort(new Error('评测请求已取消'));
+    res.once('close', abort);
+    try {
+      return await this.evalSvc.run({ tenantId: user.tenantId, userId: user.userId, datasetId: dto.datasetId,
+        connectionId: dto.connectionId, modelId: dto.modelId, signal: ctrl.signal });
+    } finally { res.off('close', abort); }
   }
 
   @Get('runs')
@@ -47,12 +56,12 @@ export class EvalController implements OnModuleInit {
   }
 
   @Get('runs/:id')
-  getRun(@Param('id') id: string) {
-    return this.evalSvc.getRun(id);
+  getRun(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.evalSvc.getRun(user.tenantId, id);
   }
 
   @Get('datasets/:id/regression')
-  regression(@Param('id') id: string) {
-    return this.evalSvc.detectRegression(id);
+  regression(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.evalSvc.detectRegression(user.tenantId, id);
   }
 }

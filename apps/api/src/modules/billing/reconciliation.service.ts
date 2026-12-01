@@ -1,11 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from '../../common/prisma.service';
+import { expireSafeCreditHolds } from './hold-expiry';
 
 /**
  * 每日对账作业：
  *  1) 对每个有变动的 tenant，比较 ledger 累计余额 vs balance_after 最新值 → 应一致
- *  2) 清理过期 holds：status='held' 且 expires_at < now → 标记 expired
+ *  2) 释放安全过期 holds；供应商状态未知或已交付待结算的预占持续保留
  *  3) 输出 ReconciliationReport
  */
 @Injectable()
@@ -25,10 +26,7 @@ export class ReconciliationService {
     this.logger.log('Reconciliation start');
 
     // 1) expire stale holds
-    const expired = await this.prisma.creditHold.updateMany({
-      where: { status: 'held', expiresAt: { lt: new Date() } },
-      data: { status: 'expired' },
-    });
+    const expiredHolds = await expireSafeCreditHolds(this.prisma);
 
     // 2) ledger consistency check (per tenant)
     const tenants = await this.prisma.tenant.findMany({ select: { id: true } });
@@ -54,15 +52,15 @@ export class ReconciliationService {
       data: {
         tenantsChecked: tenants.length,
         mismatchesFound: mismatches.length,
-        details: { expiredHolds: expired.count, mismatches } as any,
+        details: { expiredHolds, mismatches } as any,
       },
     });
 
     if (mismatches.length > 0) {
       this.logger.error(`Reconciliation: ${mismatches.length} mismatches found! report=${report.id}`);
     } else {
-      this.logger.log(`Reconciliation OK in ${Date.now() - t0}ms (expired ${expired.count} holds, checked ${tenants.length} tenants)`);
+      this.logger.log(`Reconciliation OK in ${Date.now() - t0}ms (expired ${expiredHolds} holds, checked ${tenants.length} tenants)`);
     }
-    return { reportId: report.id.toString(), mismatches: mismatches.length, expiredHolds: expired.count };
+    return { reportId: report.id.toString(), mismatches: mismatches.length, expiredHolds };
   }
 }

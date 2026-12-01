@@ -43,7 +43,7 @@ export class IngestionController {
     });
   }
 
-  /** Submit PDF (S3 key or presigned URL) */
+  /** Submit an owned, confirmed PDF asset (bucket key or its stored URL). */
   @Post('pdf')
   ingestPdf(
     @CurrentUser() user: AuthUser,

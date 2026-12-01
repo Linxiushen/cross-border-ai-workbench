@@ -16,6 +16,7 @@ import { AssetService } from './asset.service';
 import { PresignUploadDto, ConfirmUploadDto } from './dto/presign.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, AuthUser } from '../../common/current-user.decorator';
+import { MAX_UPLOAD_BYTES } from './upload-limits';
 
 /** Minimal shape of a multer in-memory file (avoids needing @types/multer). */
 interface UploadedFileLike {
@@ -53,7 +54,7 @@ export class AssetController {
    * 返回 { publicUrl }。用于 branding logo/favicon 等，前端不必走 presign 两步。
    */
   @Post('upload-direct')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 1, fieldSize: 1024, parts: 3 } }))
   async uploadDirect(
     @CurrentUser() user: AuthUser,
     @UploadedFile() file: UploadedFileLike,

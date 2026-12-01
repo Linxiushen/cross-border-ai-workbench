@@ -148,7 +148,7 @@ export function NicheCard({
         <ScoreRadar
           dimensions={radarDims}
           size={compact ? 96 : 128}
-          color="#CC785C"
+          color="#9383BC"
           rings={3}
           labelSize={9}
         />

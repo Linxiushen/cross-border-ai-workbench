@@ -61,7 +61,7 @@ function KeywordIntelInner() {
         <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
           Keyword Intelligence
         </div>
-        <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">关键词情报</h1>
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">关键词情报</h1>
         <p className="text-ink-500 mt-2 text-sm leading-relaxed">
           Reverse-ASIN 反查 · 排名追踪 · 种子扩词 · 主题聚类 —— 让搜索词不再是黑箱
         </p>
@@ -97,6 +97,7 @@ function KeywordIntelInner() {
           />
         </div>
         <select
+          aria-label="关键词市场"
           value={marketplace}
           onChange={(e) => setMarketplace(e.target.value as Marketplace)}
           className="px-3 py-2 min-h-[44px] bg-cream-50 border border-cream-400 rounded-lg text-xs text-ink-700 focus:outline-none focus:bg-white focus:shadow-ringClaude w-full sm:w-auto"
@@ -238,6 +239,7 @@ function ReverseAsinTab({ marketplace }: { marketplace: Marketplace }) {
         <Card>
           <CardHeader title="逆向 ASIN" subtitle="粘贴一组竞品 ASIN,LLM 推断它们正在拿流量的词" />
           <textarea
+            aria-label="逆向 ASIN"
             value={asinsText}
             onChange={(e) => setAsinsText(e.target.value)}
             placeholder={'B08L8KTQ4Z\nB09XYZ1234\n...'}
@@ -261,6 +263,7 @@ function ReverseAsinTab({ marketplace }: { marketplace: Marketplace }) {
         <Card>
           <CardHeader title="种子词扩展" subtitle="给一两个种子,扩成 20-40 个主题化长尾" />
           <textarea
+            aria-label="种子词扩展"
             value={seedText}
             onChange={(e) => setSeedText(e.target.value)}
             placeholder={'wireless earbuds\nbluetooth headphones'}
@@ -319,6 +322,7 @@ function ReverseAsinTab({ marketplace }: { marketplace: Marketplace }) {
           </div>
           <div className="flex items-center gap-2">
             <select
+              aria-label="关键词排序方式"
               value={sortKey}
               onChange={(e) => setSortKey(e.target.value as any)}
               className="px-2.5 py-1.5 bg-cream-50 border border-cream-400 rounded-lg text-[11px] text-ink-700 focus:outline-none focus:bg-white focus:shadow-ringClaude"
@@ -331,6 +335,7 @@ function ReverseAsinTab({ marketplace }: { marketplace: Marketplace }) {
             <input
               type="search"
               placeholder="过滤词..."
+              aria-label="过滤关键词"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               className="w-48 px-3 py-1.5 bg-cream-50 border border-cream-400 rounded-lg text-xs text-ink-700 focus:outline-none focus:bg-white focus:shadow-ringClaude"
@@ -784,7 +789,7 @@ function RankOverTimeChart({ snapshots }: { snapshots: Snapshot[] }) {
             </g>
           );
         })}
-        <polyline points={pathPts.join(' ')} fill="none" stroke="#CC785C" strokeWidth="2" />
+        <polyline points={pathPts.join(' ')} fill="none" stroke="#9383BC" strokeWidth="2" />
         {pts.map((p, i) => {
           const cx = padL + i * step;
           const cy = yFor(p.rank!);
@@ -794,13 +799,13 @@ function RankOverTimeChart({ snapshots }: { snapshots: Snapshot[] }) {
               cx={cx}
               cy={cy}
               r={hover?.i === i ? 4 : 2.5}
-              fill="#CC785C"
+              fill="#9383BC"
               onMouseEnter={() => setHover({ i, x: cx, y: cy })}
             />
           );
         })}
         {hover && (
-          <line x1={hover.x} x2={hover.x} y1={padT} y2={H - padB} stroke="#CC785C" strokeDasharray="2 2" strokeWidth="0.8" />
+          <line x1={hover.x} x2={hover.x} y1={padT} y2={H - padB} stroke="#9383BC" strokeDasharray="2 2" strokeWidth="0.8" />
         )}
       </svg>
       {hover && pts[hover.i] && (
@@ -836,7 +841,7 @@ function Sparkline({ values, compact }: { values: number[]; compact?: boolean })
   });
   // Trend tint: last vs first
   const trendUp = values.length > 1 && values[0] > values[values.length - 1];
-  const stroke = trendUp ? '#059669' : '#CC785C';
+  const stroke = trendUp ? '#059669' : '#9383BC';
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className={`w-full ${compact ? 'h-5' : 'h-8'}`} preserveAspectRatio="none">
       <polyline points={pts.join(' ')} fill="none" stroke={stroke} strokeWidth={compact ? 1.2 : 1.5} />

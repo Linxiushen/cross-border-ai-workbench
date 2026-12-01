@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import { ResourceHeader } from '@/components/marketing-chrome';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Neptune.AI · System Status' };
@@ -73,31 +74,32 @@ export default async function StatusPage() {
   const uptime = uptimePercent(s);
 
   return (
-    <main className="min-h-screen bg-cream-100 px-6 py-16">
+    <main className="min-h-screen bg-cream-200 pb-10">
+      <ResourceHeader active="status" />
       <Suspense fallback={null}>
-        <div className="max-w-3xl mx-auto">
+        <div className="max-w-3xl mx-auto px-6 py-10">
           <div className="text-[10px] uppercase tracking-eyebrow text-claude-orange font-medium mb-1">
             SYSTEM STATUS
           </div>
-          <h1 className="font-serif text-4xl text-ink-900 tracking-tightish">Neptune.AI 状态</h1>
+          <h1 className="text-3xl font-semibold sm:text-4xl text-ink-900 tracking-tight">Neptune.AI 状态</h1>
 
-          <div className={`mt-6 ${tone.bg} ${tone.border} border rounded-2xl p-6 flex items-center justify-between gap-4`}>
+          <div className={`mt-6 ${tone.bg} ${tone.border} border rounded-[24px] p-6 flex flex-wrap items-center justify-between gap-4`}>
             <div>
               <div className={`text-xs uppercase tracking-eyebrow ${tone.text} font-medium`}>当前状态</div>
-              <div className={`mt-1 font-serif text-2xl ${tone.text}`}>{tone.label}</div>
+              <div className={`mt-2 text-2xl font-semibold ${tone.text}`}>{tone.label}</div>
             </div>
             {typeof uptime === 'number' && (
               <div className="text-right">
                 <div className="text-xs uppercase tracking-eyebrow text-ink-500">24h 可用率</div>
-                <div className="font-serif text-3xl text-ink-900 tabular-nums">{uptime.toFixed(2)}%</div>
+                <div className="text-3xl font-semibold text-ink-900 tabular-nums">{uptime.toFixed(2)}%</div>
               </div>
             )}
           </div>
 
           {(s.components ?? []).length > 0 && (
             <section className="mt-8">
-              <h2 className="font-serif text-xl text-ink-900 mb-4">组件</h2>
-              <ul className="divide-y divide-cream-400 bg-white border border-cream-400 rounded-xl">
+              <h2 className="text-lg font-semibold text-ink-900 mb-4">组件</h2>
+              <ul className="material-card divide-y divide-cream-300 bg-white rounded-[22px]">
                 {s.components!.map((c) => {
                   const ct = TONE[c.status] ?? TONE.unknown;
                   return (
@@ -115,11 +117,11 @@ export default async function StatusPage() {
           )}
 
           <section className="mt-10">
-            <h2 className="font-serif text-xl text-ink-900 mb-4">近期事件</h2>
+            <h2 className="text-lg font-semibold text-ink-900 mb-4">近期事件</h2>
             {(s.incidents ?? []).length > 0 ? (
               <ul className="space-y-3">
                 {s.incidents!.map((inc) => (
-                  <li key={inc.id} className="bg-white border border-cream-400 rounded-xl p-4">
+                  <li key={inc.id} className="material-card bg-white rounded-[20px] p-5">
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <div className="font-medium text-ink-900">{inc.title}</div>
@@ -134,7 +136,7 @@ export default async function StatusPage() {
                 ))}
               </ul>
             ) : (
-              <div className="bg-white border border-cream-400 rounded-xl p-8 text-center text-sm text-ink-400">
+              <div className="material-card bg-white rounded-[22px] p-8 text-center text-sm text-ink-400">
                 过去 90 天无重大事件 ✨
               </div>
             )}

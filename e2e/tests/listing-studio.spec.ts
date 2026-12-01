@@ -14,7 +14,7 @@
  * error for an audit before a draft version exists.
  */
 
-import { expect, test } from '@playwright/test';
+import { expect, test } from './_fixtures';
 import {
   API_BASE_URL,
   authHeaders,
@@ -26,66 +26,39 @@ test.describe('listing studio', () => {
     await loginFreshUser(page, request, 'ls-mount');
     await page.goto('/listing-studio');
 
-    // The create form should be visible — pick a stable anchor.
-    await expect(
-      page
-        .getByText(/Listing|草稿|seed|关键词/i)
-        .first(),
-    ).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { name: '生成新 Listing 草稿' })).toBeVisible();
+    await expect(page.getByLabel(/种子关键词/)).toBeEditable();
+    await expect(page.getByLabel(/产品卖点/)).toBeEditable();
   });
 
   test('UI: fill form → 创建 → new draft appears in the rail', async ({
     page,
     request,
   }) => {
-    await loginFreshUser(page, request, 'ls-ui');
+    const { tokens } = await loginFreshUser(page, request, 'ls-ui');
     await page.goto('/listing-studio');
 
-    // Wait for inputs to render.
-    const inputs = page.locator('input, textarea');
-    await expect(inputs.first()).toBeVisible({ timeout: 15_000 });
+    await page.getByLabel(/ASIN（可选/).fill('B0E2EQA001');
+    await page.getByLabel(/种子关键词/).fill('wireless earbuds, noise canceling, bluetooth 5.3');
+    await page.getByLabel(/产品卖点/).fill('40h battery life\nIPX5 sweat resistance\nActive noise cancellation');
 
-    // The form has several text inputs / textareas; the wizard accepts:
-    //   - seedKeywordsRaw (comma/newline separated)
-    //   - featuresRaw     (newline separated)
-    // We use placeholder/name heuristics, falling back to ordinal positions.
-    const seedField = page
-      .locator(
-        'textarea[name*="seed" i], input[name*="seed" i], textarea[placeholder*="关键词"], textarea[placeholder*="keyword" i]',
-      )
-      .first();
-    const featuresField = page
-      .locator(
-        'textarea[name*="feature" i], textarea[placeholder*="卖点"], textarea[placeholder*="feature" i]',
-      )
-      .first();
+    const createdResponse = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/v1/listing/studio/drafts' &&
+      response.request().method() === 'POST',
+    );
+    await page.getByRole('button', { name: '+ 创建草稿', exact: true }).click();
+    const created = await createdResponse;
+    expect(created.status()).toBe(201);
+    const draft = await created.json();
+    expect(draft.asin).toBe('B0E2EQA001');
+    expect(draft.seedKeywords).toEqual(['wireless earbuds', 'noise canceling', 'bluetooth 5.3']);
+    await expect(page.getByRole('button', { name: /B0E2EQA001/ })).toBeVisible();
 
-    if (await seedField.count()) {
-      await seedField.fill('wireless earbuds, noise canceling, bluetooth 5.3');
-    } else {
-      await page.locator('textarea').nth(0).fill('wireless earbuds, noise canceling');
-    }
-    if (await featuresField.count()) {
-      await featuresField.fill(
-        '40h battery life\nIPX5 sweat resistance\nActive noise cancellation',
-      );
-    } else {
-      await page
-        .locator('textarea')
-        .nth(1)
-        .fill('40h battery life\nIPX5 sweat resistance');
-    }
-
-    // Click the create-draft submit button. Copy is "创建草稿" or similar.
-    const createBtn = page
-      .getByRole('button', { name: /创建|Create|新建/i })
-      .first();
-    await createBtn.click();
-
-    // A success toast or a new entry in the drafts rail should appear.
-    await expect(
-      page.getByText(/草稿已创建|created|draft/i).first(),
-    ).toBeVisible({ timeout: 15_000 });
+    const persisted = await request.get(`${API_BASE_URL}/api/v1/listing/studio/drafts/${draft.id}`, {
+      headers: authHeaders(tokens),
+    });
+    expect(persisted.status()).toBe(200);
+    expect((await persisted.json()).draft.asin).toBe('B0E2EQA001');
   });
 
   test('API: audit requires a generated draft version', async ({

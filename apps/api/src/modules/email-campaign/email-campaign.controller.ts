@@ -37,7 +37,7 @@ export class EmailCampaignController {
 
   @Post('contacts')
   upsertContact(@CurrentUser() user: AuthUser, @Body() body: any) {
-    return this.contacts.upsert({ tenantId: user.tenantId, ...body });
+    return this.contacts.upsert({ email: body.email, firstName: body.firstName, lastName: body.lastName, tags: body.tags, attributes: body.attributes, source: body.source, tenantId: user.tenantId });
   }
 
   @Post('contacts/import')
@@ -86,7 +86,7 @@ export class EmailCampaignController {
 
   @Post('templates')
   upsertTemplate(@CurrentUser() user: AuthUser, @Body() body: any) {
-    return this.campaigns.upsertTemplate({ tenantId: user.tenantId, ...body });
+    return this.campaigns.upsertTemplate({ id: body.id, name: body.name, subject: body.subject, bodyHtml: body.bodyHtml, bodyText: body.bodyText, tenantId: user.tenantId });
   }
 
   // ─── Campaigns ───
@@ -104,8 +104,9 @@ export class EmailCampaignController {
   @Post('campaigns')
   createCampaign(@CurrentUser() user: AuthUser, @Body() body: any) {
     return this.campaigns.createCampaign({
+      name: body.name, templateId: body.templateId, segmentId: body.segmentId,
+      subject: body.subject, fromName: body.fromName, fromEmail: body.fromEmail,
       tenantId: user.tenantId,
-      ...body,
       scheduledAt: body.scheduledAt ? new Date(body.scheduledAt) : undefined,
     });
   }

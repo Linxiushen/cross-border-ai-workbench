@@ -73,9 +73,9 @@ export function RightTabs({ initial = 'props', value, onChange, panels, badges }
   }
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex h-full min-h-0 flex-col">
       {/* tab 头 */}
-      <div className="flex shrink-0 border-b border-cream-400/60 bg-cream-100/30">
+      <div className="material-inset m-3 flex shrink-0 gap-1 rounded-2xl p-1">
         {TABS.map((t) => {
           const isActive = t.key === active;
           const badge = badges?.[t.key];
@@ -83,24 +83,22 @@ export function RightTabs({ initial = 'props', value, onChange, panels, badges }
             <button
               key={t.key}
               onClick={() => pick(t.key)}
-              className={`group relative flex-1 flex flex-col items-center justify-center py-2 gap-0.5 text-[10px] transition-colors ${
+              className={`group relative flex flex-1 flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] transition-colors ${
                 isActive
-                  ? 'text-claude-orange font-medium bg-white'
+                  ? 'bg-white font-medium text-ink-900 shadow-soft'
                   : 'text-ink-500 hover:text-ink-900 hover:bg-cream-200/40'
               }`}
               title={t.label}
+              aria-pressed={isActive}
             >
               <span>{t.icon}</span>
               <span>{t.label}</span>
               {badge && (
                 <span
-                  className="absolute top-1 right-1/2 translate-x-3 min-w-[14px] h-[14px] px-1 inline-flex items-center justify-center rounded-full text-[9px] font-medium bg-claude-orange text-white"
+                  className="absolute top-1 right-1/2 translate-x-3 min-w-[14px] h-[14px] px-1 inline-flex items-center justify-center rounded-full text-[9px] font-medium bg-ink-900 text-white"
                 >
                   {badge === true ? '' : badge}
                 </span>
-              )}
-              {isActive && (
-                <span aria-hidden className="absolute bottom-0 left-2 right-2 h-[2px] bg-claude-orange rounded-full" />
               )}
             </button>
           );

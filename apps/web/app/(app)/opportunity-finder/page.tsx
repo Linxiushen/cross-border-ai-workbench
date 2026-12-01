@@ -212,7 +212,7 @@ function OverviewInner() {
         <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
           Opportunity Finder
         </div>
-        <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">选品机会发现</h1>
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">选品机会发现</h1>
         <p className="text-ink-500 mt-2 text-sm leading-relaxed">
           AI 扫描 · 自动聚类 niche · 四维评分 · 一键转 Watchlist —— 你的选品总览面板
         </p>
@@ -594,8 +594,8 @@ function RadarMini({
         ))}
         <polygon
           points={points}
-          fill="rgba(204, 120, 92, 0.25)"
-          stroke="#CC785C"
+          fill="rgba(15, 143, 111, 0.25)"
+          stroke="#9383BC"
           strokeWidth={1.5}
         />
         {angles.map((a, i) => {

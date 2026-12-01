@@ -1,5 +1,8 @@
 import type { Config } from 'tailwindcss';
 
+const themeColor = (name: string) => `rgb(var(--${name}) / <alpha-value>)`;
+const themeScale = (name: string, steps: number[]) => Object.fromEntries(steps.map((step) => [step, themeColor(`${name}-${step}`)]));
+
 const config: Config = {
   content: [
     './app/**/*.{ts,tsx}',
@@ -9,46 +12,41 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        cream: {
-          50:  '#FDFCF8',
-          100: '#FAF9F5',
-          200: '#F5F2EA',
-          300: '#EDE9DF',
-          400: '#E5E0D5',
-          500: '#D6CFBF',
-        },
+        cream: themeScale('cream', [50, 100, 200, 300, 400, 500]),
         claude: {
-          50:  '#FDF6F2',
-          100: '#FBE7DC',
-          200: '#F5C7B0',
-          300: '#EEAB8C',
-          400: '#E08F6E',
-          500: '#CC785C',
-          600: '#B5532F',
-          700: '#9C4527',
-          // 品牌主强调色（按钮/标签/链接/进度条全站在用 claude-orange，此前未定义→渲染无色）
-          orange: '#CC785C',
+          // Compatibility aliases for the soft-material workstation palette.
+          ...themeScale('claude', [50, 100, 200, 300, 400, 500, 600, 700]),
+          orange: themeColor('action'),
         },
-        ink: {
-          900: '#1F1E1D',
-          800: '#2A2724',
-          700: '#3D3935',
-          600: '#544F49',
-          500: '#6B6862',
-          400: '#8A857F',
-          300: '#A8A39C',
-          // 多个页面用了 ink-100/200（如 border-ink-100）—— 补齐缺失的浅阶
-          200: '#D4CFC8',
-          100: '#E8E5E0',
-        },
+        ink: themeScale('ink', [100, 200, 300, 400, 500, 600, 700, 800, 900]),
+        pastel: Object.fromEntries(['lavender', 'butter', 'mint', 'peach'].map((name) => [name, themeColor(`pastel-${name}`)])),
+        scrim: themeColor('scrim'),
+      },
+      // Background and foreground are deliberately independent: a primary
+      // button stays legible when ink text becomes light in a dark appearance.
+      backgroundColor: {
+        white: themeColor('bg-elev'),
+        ink: { 900: themeColor('action'), 800: themeColor('action-hover') },
+        claude: { 600: themeColor('action-hover'), 700: themeColor('action') },
+        ...Object.fromEntries(['red', 'rose', 'amber', 'yellow', 'emerald', 'green', 'blue', 'sky', 'violet', 'purple'].map((name) => [name, { 50: themeColor(`${name}-soft`), 100: themeColor(`${name}-soft`) }])),
+      },
+      textColor: {
+        ...Object.fromEntries(['red', 'rose', 'amber', 'yellow', 'emerald', 'green', 'blue', 'sky', 'violet', 'purple'].map((name) => [name, { 600: themeColor(`${name}-text`), 700: themeColor(`${name}-text`), 800: themeColor(`${name}-text`), 900: themeColor(`${name}-text`) }])),
+      },
+      borderColor: {
+        white: themeColor('edge'),
+        ink: { 900: themeColor('action'), 800: themeColor('action-hover') },
+        ...Object.fromEntries(['red', 'rose', 'amber', 'yellow', 'emerald', 'green', 'blue', 'sky', 'violet', 'purple'].map((name) => [name, { 100: themeColor(`${name}-line`), 200: themeColor(`${name}-line`) }])),
       },
       fontFamily: {
-        serif: ['"Source Serif Pro"', 'ui-serif', 'Georgia', 'Cambria', '"Times New Roman"', 'serif'],
-        sans:  ['ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'sans-serif'],
+        // `font-serif` is widely used by the existing app for headings. Map it
+        // to the Studio UI stack so legacy pages inherit the new product voice.
+        serif: ['"Segoe UI Variable Text"', '"Segoe UI"', '"PingFang SC"', '"Microsoft YaHei"', 'sans-serif'],
+        sans:  ['"Segoe UI Variable Text"', '"Segoe UI"', '"PingFang SC"', '"Microsoft YaHei"', 'sans-serif'],
       },
       letterSpacing: {
-        tightish: '-0.015em',
-        eyebrow: '0.18em',
+        tightish: '-0.025em',
+        eyebrow: '0.08em',
       },
       fontSize: {
         // 真正只在桌面端做芯片/徽章的超紧字号(11px),不抬升 mobile
@@ -57,20 +55,20 @@ const config: Config = {
         // (tabular-nums 在 .text-data CSS class 中处理,这里 fontSize 元组不接受 fontVariantNumeric)
         'data': ['0.8125rem', { lineHeight: '1.5', letterSpacing: '0' }],
       },
-      boxShadow: {
-        soft: '0 1px 2px rgba(60, 50, 40, 0.04), 0 0 0 1px rgba(60, 50, 40, 0.04)',
-        // 暖色调阴影 —— 用墨/赭石而非纯灰,贴合 cream 主调,像"印刷品"
-        lift: '0 1px 2px rgba(60, 50, 40, 0.05), 0 8px 24px -8px rgba(60, 50, 40, 0.12)',
-        card: '0 1px 0 rgba(60, 50, 40, 0.05), 0 12px 32px -12px rgba(60, 50, 40, 0.10)',
-        // focus 用,比浏览器默认蓝框考究
-        ringClaude: '0 0 0 3px rgba(204, 120, 92, 0.18)',
-        ringInk: '0 0 0 3px rgba(31, 30, 29, 0.10)',
+      borderRadius: {
+        md: '0.75rem',
+        lg: '1rem',
+        xl: '1.25rem',
+        '2xl': '1.5rem',
+        '3xl': '1.875rem',
       },
-      backgroundImage: {
-        // 顶部一抹暖光,挂在落地页 / auth 页 body 上即得
-        'top-glow': 'radial-gradient(ellipse 60% 40% at 50% 0%, rgba(204,120,92,0.08), transparent 70%)',
-        // 极淡纸面纹理(可叠在 cream 背景上增加密度)
-        'paper': 'radial-gradient(circle at 25% 15%, rgba(204,120,92,0.04), transparent 50%), radial-gradient(circle at 80% 85%, rgba(31,30,29,0.03), transparent 55%)',
+      boxShadow: {
+        soft: 'var(--shadow-soft)',
+        lift: 'var(--shadow-lift)',
+        card: 'var(--shadow-card)',
+        inset: 'var(--shadow-inset)',
+        ringClaude: '0 0 0 3px rgb(var(--accent) / 0.28)',
+        ringInk: '0 0 0 3px rgb(var(--fg) / 0.16)',
       },
       keyframes: {
         fadeUp: {
@@ -84,8 +82,8 @@ const config: Config = {
         // 余额变化时的一次性"闪一下"动画 —— 颜色从品牌橙短暂提亮 + 轻微 scale 跳一下
         balanceFlash: {
           '0%':   { transform: 'scale(1)',    color: 'var(--brand-color)' },
-          '30%':  { transform: 'scale(1.08)', color: '#EA580C' },
-          '60%':  { transform: 'scale(1.02)', color: '#EA580C' },
+          '30%':  { transform: 'scale(1.04)', color: '#8A76AE' },
+          '60%':  { transform: 'scale(1.01)', color: '#8A76AE' },
           '100%': { transform: 'scale(1)',    color: 'var(--brand-color)' },
         },
       },

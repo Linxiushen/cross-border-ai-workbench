@@ -3,6 +3,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { MCPRegistry } from '../mcp.registry';
 import { PrismaService } from '../../common/prisma.service';
 import { resolveModel } from '../../common/llm-model';
+import { assertAgentRunActive } from '../../modules/agent/runtime/agent-runtime.interface';
 
 /**
  * SubagentService — Anthropic 2026 推荐的 "subagent with isolated context window" 模式
@@ -225,6 +226,9 @@ interface SpawnOptions {
   task: string;
   parentConversationId?: string;
   maxSteps?: number;
+  signal?: AbortSignal;
+  agentRunId?: string;
+  assertRunActive?: () => Promise<void>;
 }
 
 interface SpawnResult {
@@ -384,6 +388,13 @@ const MAX_TOKENS_PER_KIND: Record<SubagentKind, number> = {
   voc_analyst: 4000,
 };
 
+/** Reuse specialist personas/grants without creating a module dependency cycle. */
+export function subagentExecutionProfile(kind: string) {
+  if (!(SUBAGENT_KINDS as string[]).includes(kind)) throw new Error('未知的专家类型');
+  const key = kind as SubagentKind;
+  return { kind: key, label: KIND_LABELS[key], instructions: SYSTEM_PROMPTS[key], toolNames: [...(TOOL_WHITELIST[key] ?? [])], maxSteps: Math.min(MAX_STEPS_PER_KIND[key] ?? 4, 6) };
+}
+
 @Injectable()
 export class SubagentService {
   private readonly logger = new Logger(SubagentService.name);
@@ -398,6 +409,9 @@ export class SubagentService {
   }
 
   async spawn(opts: SpawnOptions): Promise<SpawnResult> {
+    opts.signal?.throwIfAborted();
+    subagentExecutionProfile(opts.kind);
+    await assertAgentRunActive(opts);
     const t0 = Date.now();
     this.logger.log(`[spawn] kind=${opts.kind} task="${opts.task.slice(0, 60)}..."`);
 
@@ -413,9 +427,9 @@ export class SubagentService {
     let toolCallCount = 0;
 
     if (opts.kind === 'researcher') {
-      const r = await this.registry.get('product_research').execute(
+      const r = await this.executeTool('product_research',
         { keyword_or_category: this.extractKeyword(opts.task), marketplace: 'US' },
-        { tenantId: opts.tenantId, userId: opts.userId, conversationId: opts.parentConversationId },
+        opts,
       );
       toolCallCount = 1;
       const top = r.output.candidates?.[0];
@@ -452,13 +466,13 @@ export class SubagentService {
         result = parts.join('') + `\n[provenance: ${provSource}]`;
       }
     } else if (opts.kind === 'writer') {
-      const r = await this.registry.get('listing_generate').execute(
+      const r = await this.executeTool('listing_generate',
         {
           category: this.extractKeyword(opts.task),
           selling_points: ['premium quality', 'fast shipping', 'best value'],
           marketplace: 'US',
         },
-        { tenantId: opts.tenantId, userId: opts.userId, conversationId: opts.parentConversationId },
+        opts,
       );
       toolCallCount = 1;
       // listing_generate 的诚实降级分支只返回 { error }（无 title/bullets，LLM 未配置或生成失败）。
@@ -474,9 +488,9 @@ export class SubagentService {
     } else if (opts.kind === 'translator') {
       result = this.simpleTranslateStub(opts.task);
     } else if (opts.kind === 'category_researcher') {
-      const r = await this.registry.get('category_research_list_projects').execute(
+      const r = await this.executeTool('category_research_list_projects',
         {},
-        { tenantId: opts.tenantId, userId: opts.userId, conversationId: opts.parentConversationId },
+        opts,
       );
       toolCallCount = 1;
       const projects = r.output.projects ?? [];
@@ -511,13 +525,15 @@ export class SubagentService {
       .toAnthropicTools()
       .filter((t) => allowedTools.includes(t.name)) as any;
     const model = MODEL_PER_KIND[opts.kind];
-    const maxSteps = opts.maxSteps ?? MAX_STEPS_PER_KIND[opts.kind] ?? 4;
+    const maxSteps = Math.min(Math.max(opts.maxSteps ?? MAX_STEPS_PER_KIND[opts.kind] ?? 4, 1), 12);
 
     /** isolated history — 不污染主 agent context */
     const messages: Anthropic.MessageParam[] = [{ role: 'user', content: opts.task }];
     let toolCallCount = 0;
 
     for (let step = 0; step < maxSteps; step++) {
+      opts.signal?.throwIfAborted();
+      await assertAgentRunActive(opts);
       const res = await this.anthropic.messages.create({
         model,
         max_tokens: MAX_TOKENS_PER_KIND[opts.kind] ?? 2048,
@@ -526,7 +542,7 @@ export class SubagentService {
         ] as any,
         tools,
         messages,
-      });
+      }, { signal: opts.signal });
 
       messages.push({ role: 'assistant', content: res.content });
 
@@ -543,15 +559,15 @@ export class SubagentService {
         toolBlocks.map(async (b) => {
           toolCallCount++;
           try {
-            const r = await this.registry.get(b.name).execute(b.input, {
-              tenantId: opts.tenantId,
-              userId: opts.userId,
-              conversationId: opts.parentConversationId,
-            });
+            opts.signal?.throwIfAborted();
+            if (!allowedTools.includes(b.name)) throw new Error('专家请求了未授权工具');
+            const r = await this.executeTool(b.name, b.input, opts);
             // 把 provenance 一并喂给子助手（与主 runtime 同口径），它才能遵守数据诚实约束、不把合成数当真。
             const payload = r.provenance ? { ...r.output, provenance: r.provenance } : r.output;
             return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(payload) };
           } catch (e: any) {
+            opts.signal?.throwIfAborted();
+            if (/^agent_run_(not_active|state_unavailable)$/.test(e?.message)) throw e;
             return { type: 'tool_result', tool_use_id: b.id, content: `Error: ${e.message}`, is_error: true };
           }
         }),
@@ -563,6 +579,16 @@ export class SubagentService {
   }
 
   // ───────────────────── helpers ─────────────────────
+  private async executeTool(name: string, input: any, opts: SpawnOptions) {
+    await assertAgentRunActive(opts);
+    const tool = this.registry.get(name);
+    if (tool.definition.requiresApproval) throw new Error('该工具需要用户审批，请返回主对话执行');
+    return tool.execute(input, {
+      tenantId: opts.tenantId, userId: opts.userId, conversationId: opts.parentConversationId,
+      agentRunId: opts.agentRunId, assertRunActive: opts.assertRunActive, signal: opts.signal,
+    });
+  }
+
   private extractKeyword(text: string): string {
     const m = text.match(/[一-龥a-zA-Z]+/g) ?? [];
     const filtered = m.filter((s) => !['和', '帮', '我', '做', '一个', '请', 'the', 'a'].includes(s.toLowerCase()));

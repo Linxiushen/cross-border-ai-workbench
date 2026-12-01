@@ -16,12 +16,12 @@ import {
 } from 'recharts';
 
 const CHART_COLORS = [
-  '#CC785C',
-  '#1F1E1D',
-  '#D6CFBF',
-  '#8A857F',
-  '#E08F6E',
-  '#544F49',
+  'var(--chart-1)',
+  'var(--chart-2)',
+  'var(--chart-3)',
+  'var(--chart-4)',
+  'rgb(var(--fg-muted))',
+  'rgb(var(--fg))',
 ];
 
 export interface FeatureDatum {
@@ -40,7 +40,8 @@ export function FeaturePieChart({ data }: { data: FeatureDatum[] }) {
           cx="50%"
           cy="50%"
           outerRadius={80}
-          label
+          label={{ fill: 'rgb(var(--fg-muted))' }}
+          stroke="rgb(var(--bg-elev))"
         >
           {data.map((_, i) => (
             <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
@@ -48,8 +49,9 @@ export function FeaturePieChart({ data }: { data: FeatureDatum[] }) {
         </Pie>
         <Tooltip
           contentStyle={{
-            background: '#FAF9F5',
-            border: '1px solid #E5E0D5',
+            background: 'rgb(var(--bg-elev))',
+            color: 'rgb(var(--fg))',
+            border: '1px solid rgb(var(--border))',
             borderRadius: 8,
           }}
         />

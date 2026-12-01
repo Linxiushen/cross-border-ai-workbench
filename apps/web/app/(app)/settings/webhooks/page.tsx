@@ -196,7 +196,7 @@ function WebhooksInner() {
           <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
             Developer · Outgoing Webhooks
           </div>
-          <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">Webhook 投递控制台</h1>
+          <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">Webhook 投递控制台</h1>
           <p className="text-ink-500 mt-2 text-sm leading-relaxed max-w-2xl">
             Neptune 会把事件 POST 到你提供的 HTTPS URL。每次投递都用共享 secret 进行
             HMAC-SHA256 签名；接收端只需校验 <code className="font-mono text-[12px] bg-cream-100 px-1 rounded">X-Neptune-Signature</code>

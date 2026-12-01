@@ -16,7 +16,10 @@ function masterKey(): Buffer {
   const raw = process.env.SSH_MASTER_KEY || process.env.BYOK_MASTER_KEY;
   if (raw && /^[0-9a-fA-F]{64}$/.test(raw)) cachedKey = Buffer.from(raw, 'hex');
   else if (raw && raw.length >= 16) cachedKey = createHash('sha256').update(raw, 'utf8').digest();
-  else cachedKey = createHash('sha256').update('neptune-ssh-dev-fallback-key-do-not-use-in-prod', 'utf8').digest();
+  else {
+    if (process.env.NODE_ENV === 'production') throw new Error('SSH_MASTER_KEY or BYOK_MASTER_KEY must be configured for production secrets');
+    cachedKey = createHash('sha256').update('neptune-ssh-dev-fallback-key-do-not-use-in-prod', 'utf8').digest();
+  }
   return cachedKey;
 }
 

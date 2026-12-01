@@ -31,7 +31,7 @@ export interface CategoryMeta {
 }
 
 export const CATEGORY_META: Record<NodeCategory, CategoryMeta> = {
-  product:  { key: 'product',  label: '商品图', emoji: '🛍', color: '#CC785C', hint: '白底 / 纯色 / 渐变 / 微距 / 多角度' },
+  product:  { key: 'product',  label: '商品图', emoji: '🛍', color: '#0F8F6F', hint: '白底 / 纯色 / 渐变 / 微距 / 多角度' },
   scene:    { key: 'scene',    label: '场景',   emoji: '🌍', color: '#0d9488', hint: '北欧 / 日式 / 工业 / 户外 / 室内' },
   model:    { key: 'model',    label: '模特',   emoji: '👤', color: '#7c3aed', hint: 'AI 换脸 / 人台 / 童装 / 试穿' },
   video:    { key: 'video',    label: '视频',   emoji: '🎬', color: '#d97706', hint: '5s/15s 短视频 · 360° 展示' },
@@ -96,7 +96,7 @@ export const NODE_CATALOG: NodePreset[] = [
     prompt: 'product on white background with realistic natural soft shadow falling to the bottom-right, gives volume and grounding' },
   { id: 'prod_color_block',      category: 'product', featureCode: 'v03_compose_white_bg',
     label: '撞色块背景',          hint: '橙+奶白几何块,bauhaus 感',
-    prompt: 'product on bold color-block geometric background (claude-orange #CC785C + cream #FAF9F5), bauhaus poster aesthetic, sharp shadows' },
+    prompt: 'product on bold color-block geometric background (claude-orange #0F8F6F + cream #FAF9F5), bauhaus poster aesthetic, sharp shadows' },
   { id: 'prod_macro',            category: 'product', featureCode: 'v03_compose_scene',
     label: '微距细节',            hint: '极近距离,材质细节满满',
     prompt: 'extreme close-up macro shot of the product, sharp detail on material texture, soft natural light, shallow depth of field' },

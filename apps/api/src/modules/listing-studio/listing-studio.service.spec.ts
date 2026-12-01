@@ -184,3 +184,66 @@ describe('ListingStudioService — computeKeywordCoverage', () => {
     await expect(svc.computeKeywordCoverage('t1', 'missing', [])).rejects.toBeInstanceOf(NotFoundException);
   });
 });
+
+describe('ListingStudioService — local finalization is distinct from store publishing', () => {
+  function finalizationFixture() {
+    const version = { id: 'v1', listingId: 'l1', versionNo: 1, title: 'Reviewed title', bullets: ['1', '2', '3', '4', '5'], description: 'Description', searchTerms: 'search', attributes: { rationale: 'original', publishedAt: 'legacy-fake-date' }, images: [], brand: 'Acme' };
+    const tx = {
+      listingDraft: { findUnique: vi.fn().mockResolvedValue({ id: 'd1', tenantId: 't1', listingId: 'l1' }), update: vi.fn() },
+      listing: { findUnique: vi.fn().mockResolvedValue({ id: 'l1', tenantId: 't1', status: 'draft' }), update: vi.fn() },
+      listingVersion: { findFirst: vi.fn().mockResolvedValue(version), update: vi.fn(), create: vi.fn(async ({ data }) => ({ id: 'v2', ...data })) },
+      listingAuditReport: { findFirst: vi.fn().mockResolvedValue({ id: 'audit1', listingVersionId: 'v1', tenantId: 't1' }) },
+    };
+    const prisma = { ...tx, $transaction: vi.fn((callback) => callback(tx)) };
+    return { svc: makeService({ prisma }), tx, version, prisma };
+  }
+
+  it('records reviewed version metadata without marking any Listing live or Draft published', async () => {
+    const { svc, tx } = finalizationFixture();
+    const result = await svc.finalizeDraft('t1', 'u1', 'd1', { expectedVersionId: 'v1' });
+    expect(result).toMatchObject({ finalized: true, externallyPublished: false, listingVersionId: 'v1', auditReportId: 'audit1' });
+    expect(tx.listingVersion.update).toHaveBeenCalledWith({ where: { id: 'v1' }, data: { attributes: expect.objectContaining({ rationale: 'original', finalizedBy: 'u1', auditReportId: 'audit1', externallyPublished: false }) } });
+    expect(tx.listingVersion.update.mock.calls[0][0].data.attributes).not.toHaveProperty('publishedAt');
+    expect(tx.listing.update).not.toHaveBeenCalled();
+    expect(tx.listingDraft.update).toHaveBeenCalledWith({ where: { id: 'd1' }, data: { status: 'audited' } });
+  });
+
+  it('requires a matching saved version and an audit of that version', async () => {
+    const { svc, tx } = finalizationFixture();
+    await expect(svc.finalizeDraft('t1', 'u1', 'd1', { expectedVersionId: 'stale' })).rejects.toThrow('版本已更新');
+    tx.listingAuditReport.findFirst.mockResolvedValue(null);
+    await expect(svc.finalizeDraft('t1', 'u1', 'd1', { expectedVersionId: 'v1' })).rejects.toThrow('先审计');
+    expect(tx.listingVersion.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects cross-tenant draft ownership and a draft pointing to another tenant listing', async () => {
+    const { svc, tx } = finalizationFixture();
+    await expect(svc.finalizeDraft('other', 'u1', 'd1', { expectedVersionId: 'v1' })).rejects.toBeInstanceOf(ForbiddenException);
+    tx.listing.findUnique.mockResolvedValue({ id: 'l1', tenantId: 'other', status: 'draft' });
+    await expect(svc.finalizeDraft('t1', 'u1', 'd1', { expectedVersionId: 'v1' })).rejects.toBeInstanceOf(ForbiddenException);
+    expect(tx.listingVersion.update).not.toHaveBeenCalled();
+  });
+
+  it('legacy /publish rejects explicitly and cannot report a false successful publication', async () => {
+    const { svc, tx } = finalizationFixture();
+    await expect(svc.publishDraft('t1', 'u1', 'd1')).rejects.toBeInstanceOf(BadRequestException);
+    await expect(svc.publishDraft('other', 'u1', 'd1')).rejects.toBeInstanceOf(ForbiddenException);
+    expect(tx.listing.update).not.toHaveBeenCalled();
+    expect(tx.listingDraft.update).not.toHaveBeenCalled();
+  });
+
+  it('saves edits as a new version without inheriting audit/finalization metadata', async () => {
+    const { svc, tx } = finalizationFixture();
+    const saved = await svc.saveDraftVersion('t1', 'u1', 'd1', { expectedVersionId: 'v1', title: 'Edited', bullets: ['1', '2', '3', '4', '5'], description: 'Edited description', searchTerms: 'new search' });
+    expect(saved).toMatchObject({ id: 'v2', versionNo: 2, generatedBy: 'manual', title: 'Edited' });
+    expect(saved.attributes).not.toHaveProperty('finalizedAt');
+    expect(tx.listingDraft.update).toHaveBeenCalledWith({ where: { id: 'd1' }, data: { status: 'generated' } });
+    expect(tx.listing.update).toHaveBeenCalledWith({ where: { id: 'l1' }, data: { currentVersionId: 'v2' } });
+  });
+
+  it('enforces backend search-term UTF-8 byte limits before creating a version', async () => {
+    const { svc, prisma } = finalizationFixture();
+    await expect(svc.saveDraftVersion('t1', 'u1', 'd1', { expectedVersionId: 'v1', title: 'title', bullets: ['1', '2', '3', '4', '5'], description: 'description', searchTerms: '中'.repeat(100) })).rejects.toThrow('250 UTF-8 bytes');
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+});

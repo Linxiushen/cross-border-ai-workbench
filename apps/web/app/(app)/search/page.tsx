@@ -3,7 +3,8 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { getToken } from '@/lib/api';
+import { request } from '@/lib/api';
+import { createLatestRequestGuard, isAbortError } from '@/lib/latest-request';
 import { toast } from '@/components/ui/toast';
 
 /**
@@ -83,6 +84,7 @@ function SearchPageInner() {
   const [recent, setRecent] = useState<string[]>([]);
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const searchRequests = useRef(createLatestRequestGuard());
 
   // Hydrate recent searches from localStorage once on mount.
   useEffect(() => {
@@ -147,9 +149,13 @@ function SearchPageInner() {
   const fetchSearch = useCallback(
     async (needle: string, types: Set<SearchType>) => {
       if (!needle.trim()) {
+        searchRequests.current.cancel();
         setData(null);
+        setLoading(false);
         return;
       }
+      const ticket = searchRequests.current.begin();
+      setData(null);
       setLoading(true);
       try {
         const sp = new URLSearchParams();
@@ -158,21 +164,19 @@ function SearchPageInner() {
         if (types.size && types.size !== ALL_TYPES.length) {
           sp.set('types', [...types].join(','));
         }
-        const token = getToken();
-        const r = await fetch(`/api/v1/search?${sp.toString()}`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        });
-        if (!r.ok) throw new Error(`${r.status} ${await r.text().catch(() => '')}`);
-        const body = (await r.json()) as UniversalResponse;
+        const body = await request<UniversalResponse>(`/search?${sp.toString()}`, { signal: ticket.signal });
+        if (!searchRequests.current.isCurrent(ticket)) return;
         setData(body);
         // Only remember queries that returned anything — avoid polluting history.
         const hits = body.groups.reduce((acc, g) => acc + g.total, 0);
         if (hits > 0) pushRecent(needle);
-      } catch (e: any) {
-        toast.error(`搜索失败: ${e.message}`);
-        setData(null);
+      } catch (error) {
+        if (searchRequests.current.isCurrent(ticket) && !isAbortError(error)) {
+          toast.error(`搜索失败: ${error instanceof Error ? error.message : String(error)}`);
+        }
       } finally {
-        setLoading(false);
+        if (searchRequests.current.isCurrent(ticket)) setLoading(false);
+        searchRequests.current.finish(ticket);
       }
     },
     [pushRecent],
@@ -181,9 +185,12 @@ function SearchPageInner() {
   // Debounce fetch alongside URL push.
   useEffect(() => {
     const handle = setTimeout(() => {
-      fetchSearch(q, activeTypes);
+      void fetchSearch(q, activeTypes);
     }, 280);
-    return () => clearTimeout(handle);
+    return () => {
+      clearTimeout(handle);
+      searchRequests.current.cancel();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q, [...activeTypes].sort().join(',')]);
 
@@ -282,7 +289,7 @@ function SearchPageInner() {
         <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
           Universal Search
         </div>
-        <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">全局搜索</h1>
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">全局搜索</h1>
         <p className="text-ink-500 mt-2 text-sm leading-relaxed">
           跨草稿 / 机会扫描 / 对话 / 关键词 / ASIN 的统一检索。结果按更新时间排序,标题匹配优先。
         </p>

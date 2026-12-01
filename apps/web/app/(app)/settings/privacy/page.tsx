@@ -94,7 +94,7 @@ function PrivacyInner() {
   return (
     <main className="px-4 sm:px-6 lg:px-10 py-8 lg:py-12 max-w-4xl mx-auto">
       <header className="mb-10">
-        <h1 className="font-serif text-3xl text-ink-900">隐私与数据</h1>
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 font-semibold">隐私与数据</h1>
         <p className="text-ink-500 mt-2 text-sm leading-relaxed">
           根据 GDPR / CCPA / PIPL 的规定，你随时可以下载或注销你的全部数据。
           所有请求都将被记录在审计日志中。

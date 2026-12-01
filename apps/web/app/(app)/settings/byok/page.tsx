@@ -154,14 +154,14 @@ function ByokInner() {
   );
 
   return (
-    <main className="px-6 sm:px-10 py-12 max-w-5xl mx-auto">
+    <main className="w-full min-w-0 px-4 py-6 sm:px-7 sm:py-8 lg:px-9 max-w-5xl mx-auto">
       {/* ── header ─────────────────────────────────────────── */}
       <div className="mb-8 flex items-start justify-between gap-6 flex-wrap">
         <div>
           <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
             Developer · BYOK
           </div>
-          <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">使用我的 LLM 密钥</h1>
+          <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">使用我的 LLM 密钥</h1>
           <p className="text-ink-500 mt-2 text-sm leading-relaxed max-w-2xl">
             为不同模型供应商配置你自己的 API Key，调用费用将直接计入你在该供应商的账户，
             不再消耗 Neptune 积分。密钥使用 AES-256-GCM 加密存储，明文不会回传到任何接口。
@@ -178,9 +178,10 @@ function ByokInner() {
       </div>
 
       {/* ── table ──────────────────────────────────────────── */}
-      <div className="bg-white border border-cream-400 rounded-2xl overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="bg-cream-100 border-b border-cream-300">
+      <div className="material-card overflow-x-auto">
+        <table className={`w-full text-sm ${rows.length > 0 ? 'min-w-[760px]' : ''}`}>
+          {rows.length > 0 && (
+          <thead className="bg-cream-100 border-b border-cream-300 whitespace-nowrap">
             <tr className="text-ink-500">
               <th className="text-left px-4 py-3 font-medium">供应商</th>
               <th className="text-left px-4 py-3 font-medium">密钥</th>
@@ -191,6 +192,7 @@ function ByokInner() {
               <th className="text-right px-4 py-3 font-medium">操作</th>
             </tr>
           </thead>
+          )}
           <tbody>
             {loading && (
               <tr>
@@ -205,14 +207,14 @@ function ByokInner() {
                   <div className="text-3xl mb-2 text-ink-300" aria-hidden>
                     ⌬
                   </div>
-                  <div className="font-serif text-base text-ink-700 mb-1">还没有配置任何密钥</div>
+                  <div className="font-semibold text-base text-ink-700 mb-1">还没有配置任何密钥</div>
                   <div className="text-xs text-ink-500 mb-4">
                     添加自己的 LLM 密钥后，模型调用费用将由供应商直接向你结算
                   </div>
                   <button
                     type="button"
                     onClick={() => setCreateOpen(true)}
-                    className="px-3 py-1.5 bg-claude-orange text-white text-xs rounded-lg font-medium hover:bg-claude-600"
+                    className="material-button px-4 py-2 bg-ink-900 text-white text-xs rounded-full font-medium hover:bg-ink-800"
                   >
                     添加第一把密钥
                   </button>

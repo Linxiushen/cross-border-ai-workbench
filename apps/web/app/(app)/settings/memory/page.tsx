@@ -1,10 +1,12 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, request } from '@/lib/api';
 import { fmtDateTime } from '@/lib/api-ext';
 import { toast } from '@/components/ui/toast';
 import { confirmDialog } from '@/components/ui/confirm-dialog';
+import { LoadError } from '@/components/ui/load-error';
+import { friendlyError } from '@/lib/error-message';
 
 // ─────────────── Constants ───────────────
 
@@ -99,25 +101,32 @@ function MemoryInner() {
   const [timeline, setTimeline] = useState<TimelineResp | null>(null);
   const [stats, setStats] = useState<StatsResp | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadSequence = useRef(0);
 
   const refresh = useCallback(async () => {
+    const sequence = ++loadSequence.current;
     setLoading(true);
+    setLoadError(null);
     try {
       const [tl, st] = await Promise.all([
         memoryApi.timeline(days, category || undefined),
         memoryApi.stats(),
       ]);
-      setTimeline(tl);
-      setStats(st);
-    } catch (e: any) {
-      toast.error(e.message ?? '加载失败');
+      if (sequence === loadSequence.current) {
+        setTimeline(tl);
+        setStats(st);
+      }
+    } catch (error) {
+      if (sequence === loadSequence.current) setLoadError(friendlyError(error));
     } finally {
-      setLoading(false);
+      if (sequence === loadSequence.current) setLoading(false);
     }
   }, [days, category]);
 
   useEffect(() => {
-    refresh();
+    void refresh();
+    return () => { loadSequence.current++; };
   }, [refresh]);
 
   const onClear = async () => {
@@ -160,14 +169,14 @@ function MemoryInner() {
   return (
     <main className="px-4 sm:px-6 lg:px-10 py-8 lg:py-12 max-w-5xl mx-auto">
       <header className="mb-8">
-        <h1 className="font-serif text-3xl text-ink-900">长期记忆</h1>
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 font-semibold">长期记忆</h1>
         <p className="text-ink-500 mt-2 text-sm leading-relaxed">
           Neptune 在每次对话里自动注入这些事实，让 agent 真正认识你。
           下方时间轴让你看清「它什么时候学到了什么」。
         </p>
       </header>
 
-      {stats && <StatsBar stats={stats} firstSeenAt={timeline?.firstSeenAt ?? null} />}
+      {!loading && !loadError && stats && <StatsBar stats={stats} firstSeenAt={timeline?.firstSeenAt ?? null} />}
 
       <ConsolidationWidget onApplied={refresh} />
       <BlacklistPanel />
@@ -179,12 +188,15 @@ function MemoryInner() {
           category={category}
           setCategory={setCategory}
           onClear={onClear}
-          totalShown={timeline?.buckets.reduce((s, b) => s + b.count, 0) ?? 0}
+          totalShown={loading || loadError ? null : timeline?.buckets.reduce((s, b) => s + b.count, 0) ?? 0}
+          clearDisabled={loading || !!loadError || !timeline?.totalMemories}
         />
 
         <div className="mt-5">
           {loading ? (
             <div className="py-12 text-center text-sm text-ink-400">加载中…</div>
+          ) : loadError ? (
+            <LoadError title="记忆时间轴加载失败" message={loadError} onRetry={() => void refresh()} />
           ) : !timeline || timeline.buckets.length === 0 ? (
             <EmptyState category={category} />
           ) : (
@@ -280,21 +292,24 @@ function FilterBar({
   setCategory,
   onClear,
   totalShown,
+  clearDisabled,
 }: {
   days: number;
   setDays: (n: number) => void;
   category: string;
   setCategory: (s: string) => void;
   onClear: () => void;
-  totalShown: number;
+  totalShown: number | null;
+  clearDisabled: boolean;
 }) {
   return (
     <div className="flex items-center gap-3 flex-wrap">
       <h2 className="font-serif text-lg text-ink-900">时间轴</h2>
-      <span className="text-xs text-ink-400">{totalShown} 条</span>
+      {totalShown !== null && <span className="text-xs text-ink-400">{totalShown} 条</span>}
 
       <div className="ml-auto flex items-center gap-2 flex-wrap">
         <select
+          aria-label="记忆时间范围"
           value={days}
           onChange={(e) => setDays(parseInt(e.target.value, 10))}
           className="px-3 py-1.5 bg-cream-50 border border-cream-400 rounded-lg text-xs text-ink-700 focus:outline-none focus:border-claude-orange"
@@ -307,6 +322,7 @@ function FilterBar({
         </select>
 
         <select
+          aria-label="记忆类别"
           value={category}
           onChange={(e) => setCategory(e.target.value)}
           className="px-3 py-1.5 bg-cream-50 border border-cream-400 rounded-lg text-xs text-ink-700 focus:outline-none focus:border-claude-orange"
@@ -322,7 +338,8 @@ function FilterBar({
         <button
           type="button"
           onClick={onClear}
-          className="px-3 py-1.5 bg-white border border-red-300 hover:bg-red-50 text-red-600 text-xs rounded-lg transition"
+          disabled={clearDisabled}
+          className="px-3 py-1.5 bg-white border border-red-300 hover:bg-red-50 text-red-600 text-xs rounded-lg transition disabled:cursor-not-allowed disabled:opacity-50"
         >
           {category ? `清空${CATEGORIES.find((c) => c.value === category)?.label}` : '清空全部'}
         </button>
@@ -628,20 +645,26 @@ function BlacklistPanel() {
     Array<{ key: string; reason: string | null; createdAt: string }>
   >([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
     try {
       const r = await api.listMemoryBlacklist();
       setRows(r as any);
+    } catch (error) {
+      setLoadError(friendlyError(error));
     } finally {
       setLoading(false);
     }
   }, []);
   useEffect(() => {
-    refresh();
+    void refresh();
   }, [refresh]);
 
   if (loading) return null;
+  if (loadError) return <div className="mb-6"><LoadError title="记忆屏蔽列表加载失败" message={loadError} onRetry={() => void refresh()} /></div>;
   if (rows.length === 0) return null;
 
   const remove = async (key: string) => {

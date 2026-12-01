@@ -1,0 +1,9 @@
+{
+  "description": "Baseline regression guard, not a performance target. KiB of initial JavaScript per public page including shared runtime and every ancestor layout/template. Raw guards parse/execute cost; gzip estimates transfer. Based on the 2026-11-05 production build. Exceptions have 3-4% headroom and require explicit review; lower them after removing eager dependencies.",
+  "defaults": { "rawKb": 650, "gzipKb": 200 },
+  "routes": {
+    "/chat": { "rawKb": 830, "gzipKb": 255 },
+    "/skills/[key]": { "rawKb": 750, "gzipKb": 230 },
+    "/studio/native": { "rawKb": 700, "gzipKb": 215 }
+  }
+}

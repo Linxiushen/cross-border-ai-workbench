@@ -61,6 +61,6 @@ export class SsoController {
   @UseGuards(JwtAuthGuard)
   @Post('idps')
   upsertIdp(@CurrentUser() user: AuthUser, @Body() dto: UpsertIdpDto) {
-    return this.sso.upsertIdp({ tenantId: user.tenantId, ...dto });
+    return this.sso.upsertIdp({ type: dto.type, emailDomain: dto.emailDomain, issuer: dto.issuer, clientId: dto.clientId, clientSecret: dto.clientSecret, entryPoint: dto.entryPoint, cert: dto.cert, tenantId: user.tenantId }, user.userId);
   }
 }

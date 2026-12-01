@@ -124,7 +124,7 @@ export function CompareSlider({
       <span className="absolute top-2 left-2 z-10 px-2 py-0.5 rounded-full bg-white/85 backdrop-blur text-[10px] uppercase tracking-eyebrow text-ink-700 shadow-soft">
         {leftLabel}
       </span>
-      <span className="absolute top-2 right-2 z-10 px-2 py-0.5 rounded-full bg-ink-900/85 backdrop-blur text-[10px] uppercase tracking-eyebrow text-cream-50 shadow-soft">
+      <span className="absolute top-2 right-2 z-10 px-2 py-0.5 rounded-full bg-scrim/85 backdrop-blur text-[10px] uppercase tracking-eyebrow text-white shadow-soft">
         {rightLabel}
       </span>
 

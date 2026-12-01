@@ -1,9 +1,10 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { MCPRegistry } from './mcp.registry';
-import { MCPToolContext, MCPToolDefinition } from './mcp.types';
+import { MCPToolContext, MCPToolDefinition, MCPToolResult } from './mcp.types';
 import { PrismaService } from '../common/prisma.service';
 import { TraceRecorderService } from '../modules/agent-observability/trace-recorder.service';
 import { randomUUID } from 'node:crypto';
+import { AgentRunLeaseService, AGENT_RUN_HEARTBEAT_MS } from '../modules/agent/runtime/agent-run-lease.service';
 
 /**
  * McpServerService — Bridges Neptune's internal MCPRegistry to the
@@ -96,6 +97,7 @@ export class McpServerService {
     private readonly registry: MCPRegistry,
     private readonly prisma: PrismaService,
     private readonly trace: TraceRecorderService,
+    private readonly runs: AgentRunLeaseService,
   ) {}
 
   // ───────────────────────── Manifest / listing ─────────────────────────
@@ -221,7 +223,6 @@ export class McpServerService {
         })
       : null;
 
-    const tool = this.registry.get(toolName);
     const startedAt = Date.now();
 
     // Build the MCPToolContext the tool expects. We deliberately omit
@@ -234,7 +235,7 @@ export class McpServerService {
     };
 
     try {
-      const result = await tool.execute(body.args ?? {}, mcpCtx);
+      const result = await this.executeTool(toolName, body.args ?? {}, mcpCtx);
 
       const durationMs = Date.now() - startedAt;
       if (spanId) {
@@ -285,6 +286,50 @@ export class McpServerService {
       );
       throw err;
     }
+  }
+
+  /** External MCP Agent tools have no interactive parent turn. Give them an
+   * actual, hidden conversation and the same durable lease instead of dropping
+   * the inherited checks or treating a synthetic session ID as a conversation. */
+  private async executeTool(toolName: string, args: any, ctx: MCPToolContext): Promise<MCPToolResult> {
+    const tool = this.registry.get(toolName);
+    if (!['spawn_subagent', 'multi_agent_panel'].includes(toolName)) return tool.execute(args, ctx);
+    const conversation = await this.prisma.conversation.create({ data: {
+      tenantId: ctx.tenantId, userId: ctx.userId, title: `MCP: ${toolName}`, archived: true,
+    } });
+    const handle = await this.runs.acquire({ tenantId: ctx.tenantId, userId: ctx.userId, conversationId: conversation.id });
+    const controller = new AbortController();
+    let pendingRenewal: Promise<void> | undefined;
+    const check = async () => {
+      controller.signal.throwIfAborted();
+      await this.runs.withFence(handle, async () => {});
+      controller.signal.throwIfAborted();
+    };
+    const timer = setInterval(() => {
+      if (pendingRenewal || controller.signal.aborted) return;
+      pendingRenewal = this.runs.renew(handle).catch(() => {
+        controller.abort(new Error('agent_run_state_unavailable'));
+      }).finally(() => { pendingRenewal = undefined; });
+    }, AGENT_RUN_HEARTBEAT_MS);
+    timer.unref();
+    const finish = async (status: 'succeeded' | 'failed') => {
+      clearInterval(timer);
+      if (pendingRenewal) await pendingRenewal;
+      if (status === 'succeeded') controller.signal.throwIfAborted();
+      await this.runs.finish(handle, status);
+    };
+    try {
+      await check();
+      const result = await tool.execute(args, { ...ctx, conversationId: conversation.id,
+        agentRunId: handle.agentRunId, assertRunActive: check, signal: controller.signal });
+      await check();
+      await finish('succeeded');
+      return result;
+    } catch (error) {
+      controller.abort(error);
+      await finish('failed').catch(() => {});
+      throw error;
+    } finally { clearInterval(timer); }
   }
 
   // ───────────────────────── Sessions ─────────────────────────

@@ -1,8 +1,10 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslations } from 'next-intl';
 import { SHORTCUT_CATALOG, modKeyLabel } from '@/hooks/use-shortcuts';
+import { attachModalLayer } from '@/lib/modal-layer';
 
 interface Props {
   open: boolean;
@@ -15,31 +17,31 @@ interface Props {
  */
 export function ShortcutHelpModal({ open, onClose }: Props) {
   const t = useTranslations('help');
+  const panelRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+    if (!open || !panelRef.current || !overlayRef.current) return;
+    return attachModalLayer(panelRef.current, overlayRef.current, () => onCloseRef.current());
+  }, [open]);
 
-  if (!open) return null;
+  if (!open || typeof document === 'undefined') return null;
   const mod = modKeyLabel();
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-[80] flex items-start justify-center pt-24 px-4 bg-ink-900/40 backdrop-blur-sm animate-fade-up"
+      ref={overlayRef}
+      className="fixed inset-0 z-[80] flex items-start justify-center pt-24 px-4 bg-scrim/40 backdrop-blur-sm animate-fade-up"
       onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('shortcutsTitle')}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('shortcutsTitle')}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-xl bg-white border border-cream-400 rounded-2xl shadow-lift overflow-hidden"
       >
@@ -51,9 +53,10 @@ export function ShortcutHelpModal({ open, onClose }: Props) {
             <h2 className="font-serif text-lg text-ink-900 tracking-tightish">{t('shortcutsTitle')}</h2>
           </div>
           <button
+            type="button"
             onClick={onClose}
             aria-label={t('close')}
-            className="p-1.5 rounded-md hover:bg-cream-100 text-ink-500 text-lg leading-none"
+            className="h-11 w-11 rounded-md hover:bg-cream-100 text-ink-500 text-lg leading-none focus-visible:outline-none focus-visible:shadow-ringClaude"
           >
             ×
           </button>
@@ -94,6 +97,6 @@ export function ShortcutHelpModal({ open, onClose }: Props) {
           </a>
         </div>
       </div>
-    </div>
+    </div>, document.body,
   );
 }

@@ -6,6 +6,8 @@
  *  - 接 chrome.runtime.onMessage 通信
  */
 
+export {};
+
 const API_BASE = 'http://localhost:3001/api/v1';
 
 interface Tokens { accessToken?: string; refreshToken?: string; }

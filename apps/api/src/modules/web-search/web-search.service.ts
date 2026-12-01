@@ -1,4 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { GatewayHttpService } from '../model-gateway/gateway-http.service';
+import { readResponseBytes, requestPublicHttp } from '../../common/public-http';
+import { abortable } from '../../common/abortable';
 import { extractReadable } from '../ingestion/html-readability';
 import { resolveProvider } from './web-search.providers';
 import {
@@ -9,10 +12,13 @@ import {
   WebSearchResult,
 } from './web-search.types';
 
-const DEFAULT_TIMEOUT_MS = Number(process.env.WEB_SEARCH_TIMEOUT_MS ?? 12_000);
-const DEFAULT_COUNT = Number(process.env.WEB_SEARCH_MAX_RESULTS ?? 6);
+const timeoutSetting = Number(process.env.WEB_SEARCH_TIMEOUT_MS ?? 12_000);
+const countSetting = Number(process.env.WEB_SEARCH_MAX_RESULTS ?? 6);
+const DEFAULT_TIMEOUT_MS = Number.isFinite(timeoutSetting) && timeoutSetting > 0 ? Math.min(timeoutSetting, 60_000) : 12_000;
+const DEFAULT_COUNT = Number.isFinite(countSetting) ? Math.max(1, Math.min(20, Math.floor(countSetting))) : 6;
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 min — web results don't change minute-to-minute
 const FETCH_MAX_BYTES = 5 * 1024 * 1024;
+const MAX_CACHE_ENTRIES = 128;
 
 /**
  * WebSearchService — the bridge that gives the LLM real internet data.
@@ -35,6 +41,8 @@ export class WebSearchService {
   private provider: WebSearchProvider = resolveProvider();
   private readonly cache = new Map<string, { at: number; resp: WebSearchResponse }>();
 
+  constructor(private readonly http: GatewayHttpService = new GatewayHttpService()) {}
+
   /** True when a real provider is configured (not the mock, and it has its key). */
   isConfigured(): boolean {
     return this.provider.name !== 'mock' && this.provider.isConfigured();
@@ -51,7 +59,9 @@ export class WebSearchService {
   }
 
   async search(query: string, opts: WebSearchOptions = {}): Promise<WebSearchResponse> {
+    opts.signal?.throwIfAborted();
     const q = (query ?? '').trim();
+    if (q.length > 2000) throw new BadRequestException('Search query exceeds 2000 characters');
     if (!q) {
       return this.emptyResponse('', 'empty query');
     }
@@ -62,36 +72,49 @@ export class WebSearchService {
       );
     }
 
-    const cacheKey = `${this.provider.name}:${q}:${opts.count ?? DEFAULT_COUNT}:${opts.market ?? ''}:${opts.freshness ?? ''}`;
+    const provider = this.provider;
+    const count = Math.max(1, Math.min(20, Math.floor(Number(opts.count) || DEFAULT_COUNT || 6)));
+    const cacheKey = JSON.stringify([provider.name, q, count, opts.market ?? '', opts.freshness ?? '']);
     const hit = this.cache.get(cacheKey);
     if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
-      return hit.resp;
+      this.cache.delete(cacheKey); this.cache.set(cacheKey, hit);
+      return structuredClone(hit.resp);
     }
 
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), DEFAULT_TIMEOUT_MS);
+    const signal = opts.signal ? AbortSignal.any([opts.signal, ctrl.signal]) : ctrl.signal;
     try {
-      const results = await this.provider.search(
+      const results = await abortable(() => provider.search(
         q,
-        { count: opts.count ?? DEFAULT_COUNT, market: opts.market, freshness: opts.freshness },
-        ctrl.signal,
-      );
+        { count, market: opts.market, freshness: opts.freshness },
+        signal,
+      ), signal);
+      signal.throwIfAborted();
       const provenance: WebSearchProvenance = {
         source: 'real',
-        provider: this.provider.name,
+        provider: provider.name,
         confidence: results.length > 0 ? 0.8 : 0.3,
         note:
           results.length > 0
-            ? `Live web results via ${this.provider.name}.`
-            : `Provider ${this.provider.name} returned no results for this query.`,
+            ? `Live web results via ${provider.name}.`
+            : `Provider ${provider.name} returned no results for this query.`,
         fetchedAt: new Date().toISOString(),
       };
-      const resp: WebSearchResponse = { query: q, provider: this.provider.name, results, provenance };
-      this.cache.set(cacheKey, { at: Date.now(), resp });
+      const resp: WebSearchResponse = { query: q, provider: provider.name, results: results.slice(0, count).map((r) => ({
+        title: String(r.title ?? '').slice(0, 512), url: String(r.url ?? '').slice(0, 2048), snippet: String(r.snippet ?? '').slice(0, 4000),
+        ...(r.source ? { source: String(r.source).slice(0, 256) } : {}),
+        ...(r.publishedDate ? { publishedDate: String(r.publishedDate).slice(0, 100) } : {}),
+      })), provenance };
+      if (this.provider === provider) {
+        this.cache.set(cacheKey, { at: Date.now(), resp: structuredClone(resp) });
+        while (this.cache.size > MAX_CACHE_ENTRIES) this.cache.delete(this.cache.keys().next().value!);
+      }
       return resp;
     } catch (e: any) {
-      this.logger.warn(`web search failed (${this.provider.name}) q="${q.slice(0, 80)}": ${e?.message ?? e}`);
-      return this.emptyResponse(q, `provider ${this.provider.name} error: ${e?.message ?? e}`);
+      opts.signal?.throwIfAborted();
+      this.logger.warn(`web search failed (${provider.name})`);
+      return this.emptyResponse(q, 'Search provider request failed', provider.name);
     } finally {
       clearTimeout(timer);
     }
@@ -118,46 +141,35 @@ export class WebSearchService {
    * Fetch one URL and extract its main text (reuses the ingestion readability
    * extractor). SSRF-guarded + size-capped. Returns null on any failure.
    */
-  async fetchAndExtract(url: string): Promise<{ title: string | null; text: string; url: string } | null> {
-    let u: URL;
-    try {
-      u = new URL(url);
-    } catch {
-      return null;
-    }
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
-    const host = u.hostname.toLowerCase();
-    if (host === 'localhost' || /^(127|10|169\.254|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(host)) {
-      this.logger.warn(`fetchAndExtract blocked internal host: ${host}`);
-      return null;
-    }
+  async fetchAndExtract(url: string, parentSignal?: AbortSignal): Promise<{ title: string | null; text: string; url: string } | null> {
+    parentSignal?.throwIfAborted();
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), DEFAULT_TIMEOUT_MS);
+    const signal = parentSignal ? AbortSignal.any([parentSignal, ctrl.signal]) : ctrl.signal;
     try {
-      const res = await fetch(url, { headers: { 'User-Agent': 'Neptune-WebSearch/1.0' }, signal: ctrl.signal });
-      if (!res.ok) return null;
-      const cl = res.headers.get('content-length');
-      if (cl && parseInt(cl, 10) > FETCH_MAX_BYTES) return null;
-      const html = await res.text();
-      if (html.length > FETCH_MAX_BYTES) return null;
+      const res = await requestPublicHttp(this.http, url, { headers: { 'User-Agent': 'Neptune-WebSearch/1.0' }, signal, timeoutMs: DEFAULT_TIMEOUT_MS, maxResponseBytes: FETCH_MAX_BYTES, maxRedirects: 3 });
+      if (!res.ok) { await res.body?.cancel().catch(() => {}); return null; }
+      const html = (await readResponseBytes(res, FETCH_MAX_BYTES, signal)).toString('utf8');
+      signal.throwIfAborted();
       const r = extractReadable(html);
       return { title: r.title, text: r.text, url };
     } catch (e: any) {
-      this.logger.warn(`fetchAndExtract failed ${url}: ${e?.message ?? e}`);
+      parentSignal?.throwIfAborted();
+      this.logger.warn('fetchAndExtract request failed or was blocked');
       return null;
     } finally {
       clearTimeout(timer);
     }
   }
 
-  private emptyResponse(query: string, note: string): WebSearchResponse {
+  private emptyResponse(query: string, note: string, provider = this.provider.name): WebSearchResponse {
     return {
       query,
-      provider: this.provider.name,
+      provider,
       results: [],
       provenance: {
         source: 'unavailable',
-        provider: this.provider.name,
+        provider,
         confidence: 0,
         note,
         fetchedAt: new Date().toISOString(),

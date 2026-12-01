@@ -1,5 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { ActionContext, ActionResult, WorkflowAction } from '../types';
+import { GatewayHttpService } from '../../model-gateway/gateway-http.service';
+import { readResponseBytes, requestPublicHttp } from '../../../common/public-http';
+import { WorkflowError } from '../retry/errors';
 
 /**
  * http_request action —— 对外发 HTTP 请求（GET/POST/PUT/DELETE/PATCH）。
@@ -26,6 +29,8 @@ import { ActionContext, ActionResult, WorkflowAction } from '../types';
  */
 @Injectable()
 export class HttpRequestAction implements WorkflowAction {
+  constructor(private readonly http: GatewayHttpService) {}
+
   type = 'http_request' as const;
   description = '发起 HTTP 请求到外部 URL，返回 status / body / headers';
   avgDurationSec = 2;
@@ -38,37 +43,46 @@ export class HttpRequestAction implements WorkflowAction {
     expected_status: { type: 'array', description: '可接受的 HTTP 状态码列表；默认 200..299' },
   };
 
-  async execute(params: Record<string, any>, _ctx: ActionContext): Promise<ActionResult> {
+  async execute(params: Record<string, any>, ctx: ActionContext): Promise<ActionResult> {
+    ctx.signal?.throwIfAborted();
     const method = String(params.method ?? 'GET').toUpperCase();
     const url = String(params.url ?? '');
     if (!url) throw new Error('url required');
-    if (!isExternalUrl(url)) {
-      throw new Error(`url blocked (internal/loopback): ${url}`);
+    if (!['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'].includes(method)) throw new WorkflowError('validation', 'Unsupported HTTP method');
+    const seconds = Number(params.timeout_sec ?? 30);
+    if (!Number.isFinite(seconds) || seconds <= 0) throw new WorkflowError('validation', 'HTTP timeout must be positive');
+    const timeoutMs = Math.min(seconds * 1000, 60_000);
+    if (params.headers != null && (typeof params.headers !== 'object' || Array.isArray(params.headers))) throw new WorkflowError('validation', 'HTTP headers must be an object');
+    const headers: Record<string, string> = {};
+    for (const [key, value] of Object.entries(params.headers ?? {})) {
+      if (typeof value !== 'string' || /[\r\n]/.test(key + value)) throw new WorkflowError('validation', 'Invalid HTTP headers');
+      if (['host', 'connection', 'content-length', 'transfer-encoding', 'upgrade', 'proxy-authorization'].includes(key.toLowerCase())) throw new WorkflowError('validation', 'Transport-managed HTTP header is not allowed');
+      headers[key.toLowerCase()] = value;
     }
-    const timeoutMs = Math.min((Number(params.timeout_sec) || 30) * 1000, 60_000);
-    const headers: Record<string, string> = params.headers ?? {};
-    headers['User-Agent'] = headers['User-Agent'] ?? 'Neptune-Workflow/1.0';
-    if (params.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+    headers['user-agent'] ??= 'Neptune-Workflow/1.0';
+    const hasBody = params.body !== undefined && params.body !== null;
+    if (hasBody && ['GET', 'HEAD'].includes(method)) throw new WorkflowError('validation', 'GET/HEAD cannot include a request body');
+    if (hasBody) headers['content-type'] ??= 'application/json';
+    const requestBody = hasBody ? (typeof params.body === 'string' ? params.body : JSON.stringify(params.body)) : undefined;
+    if (requestBody !== undefined && Buffer.byteLength(requestBody) > 5 * 1024 * 1024) throw new WorkflowError('validation', 'HTTP request body exceeded 5 MiB');
 
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const signal = ctx.signal ? AbortSignal.any([ctx.signal, ctrl.signal]) : ctrl.signal;
     const t0 = Date.now();
     try {
-      const res = await fetch(url, {
+      const res = await requestPublicHttp(this.http, url, {
         method,
         headers,
-        body: params.body ? (typeof params.body === 'string' ? params.body : JSON.stringify(params.body)) : undefined,
-        signal: ctrl.signal,
+        body: requestBody,
+        signal, timeoutMs, maxResponseBytes: 5 * 1024 * 1024,
       });
       const rawHeaders: Record<string, string> = {};
       res.headers.forEach((v, k) => { rawHeaders[k.toLowerCase()] = v; });
 
-      const text = await res.text();
-      if (text.length > 5 * 1024 * 1024) {
-        throw new Error('response body too large (>5MB)');
-      }
+      const text = (await readResponseBytes(res, 5 * 1024 * 1024, signal)).toString('utf8');
       let body: any = text;
-      if ((rawHeaders['content-type'] ?? '').includes('application/json')) {
+      if (/\bapplication\/(?:[\w.-]+\+)?json\b/i.test(rawHeaders['content-type'] ?? '')) {
         try { body = JSON.parse(text); } catch { /* keep raw */ }
       }
 
@@ -80,41 +94,15 @@ export class HttpRequestAction implements WorkflowAction {
         : res.status >= 200 && res.status < 300;
 
       if (!ok) {
-        throw new Error(`HTTP ${res.status}: ${typeof body === 'string' ? body.slice(0, 200) : JSON.stringify(body).slice(0, 200)}`);
+        throw new WorkflowError(res.status === 429 ? 'rate_limited' : res.status >= 500 ? 'upstream_5xx' : 'upstream_4xx', `HTTP ${res.status}`, { details: { status: res.status } });
       }
 
       return {
         outputs: { status: res.status, headers: rawHeaders, body, ok, latency_ms: Date.now() - t0 },
-        summary: `${method} ${url} → ${res.status} (${Date.now() - t0}ms)`,
+        summary: `${method} → HTTP ${res.status} (${Date.now() - t0}ms)`,
       };
     } finally {
       clearTimeout(timer);
     }
-  }
-}
-
-/** 防 SSRF —— 禁掉 internal / loopback / link-local */
-function isExternalUrl(url: string): boolean {
-  try {
-    const u = new URL(url);
-    const host = u.hostname.toLowerCase();
-    if (host === 'localhost' || host === '0.0.0.0') return false;
-    // IPv4 私网 / loopback
-    const ipv4 = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-    if (ipv4) {
-      const [_, a, b] = ipv4;
-      const aa = Number(a), bb = Number(b);
-      if (aa === 10 || aa === 127) return false;
-      if (aa === 172 && bb >= 16 && bb <= 31) return false;
-      if (aa === 192 && bb === 168) return false;
-      if (aa === 169 && bb === 254) return false; // link-local
-    }
-    // IPv6 loopback / link-local
-    if (host === '::1' || host.startsWith('fe80:') || host.startsWith('fc00:') || host.startsWith('fd00:')) return false;
-    // metadata service AWS
-    if (host === '169.254.169.254') return false;
-    return u.protocol === 'http:' || u.protocol === 'https:';
-  } catch {
-    return false;
   }
 }

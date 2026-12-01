@@ -36,6 +36,7 @@ export interface ShortcutBinding {
 export function useShortcuts(bindings: ShortcutBinding[]): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       const editable = isEditableTarget(e.target);
       const isMac = typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/.test(navigator.platform);
       const modPressed = isMac ? e.metaKey : e.ctrlKey;

@@ -115,8 +115,8 @@ function NodePanel({
   ).filter((t) => !t.hidden);
 
   return (
-    <div className="flex flex-col h-full">
-      <div className="px-3 pt-3 pb-2 border-b border-cream-400">
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="shrink-0 border-b border-cream-300/60 px-4 pb-3 pt-4">
         <div className="flex items-center gap-2 mb-1.5">
           <span
             className="text-[10px] uppercase tracking-wider text-white rounded px-1.5 py-0.5"
@@ -147,22 +147,23 @@ function NodePanel({
         )}
       </div>
 
-      <div className="flex items-center gap-0.5 px-3 pt-2 border-b border-cream-400 bg-cream-50/40">
+      <div className="material-inset mx-3 mt-3 flex shrink-0 items-center gap-1 rounded-2xl p-1">
         {tabs.map((t) => (
           <button
             type="button" key={t.key}
             onClick={() => setTab(t.key)}
             className={
-              'text-[11px] px-2.5 py-1 rounded-t border-b-2 transition-colors ' +
+              'text-[11px] px-3 py-2 rounded-xl transition-colors ' +
               (tab === t.key
-                ? 'border-claude-orange text-ink-900 bg-white'
-                : 'border-transparent text-ink-500 hover:text-ink-800')
+                ? 'text-ink-900 bg-white shadow-soft'
+                : 'text-ink-500 hover:text-ink-800')
             }
+            aria-pressed={tab === t.key}
           >{t.label}</button>
         ))}
       </div>
 
-      <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
         {tab === 'basic' && (
           <BasicTab node={node} onPatch={(p) => patchNode(node.id, p)} disabled={readOnly} isSticky={isSticky} />
         )}
@@ -255,7 +256,7 @@ function BasicTab({ node, onPatch, disabled, isSticky }: {
 function ColorOverride({ value, onChange, disabled }: { value?: string; onChange: (c?: string) => void; disabled?: boolean }) {
   const TAGS = [
     { name: '默认', value: '' },
-    { name: '橙', value: '#CC785C' },
+    { name: '橙', value: '#0F8F6F' },
     { name: '青', value: '#0891b2' },
     { name: '绿', value: '#0d9488' },
     { name: '紫', value: '#7c3aed' },

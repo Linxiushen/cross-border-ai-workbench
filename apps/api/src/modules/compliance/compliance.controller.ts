@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { DsarService } from './dsar.service';
@@ -8,6 +8,8 @@ import { PrismaService } from '../../common/prisma.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AdminGuard } from '../admin/admin.guard';
 import { CurrentUser, AuthUser } from '../../common/current-user.decorator';
+import { CreateDsarRequestDto, RejectDsarRequestDto } from './dto/dsar.dto';
+import { UpsertRetentionPolicyDto } from './dto/retention-policy.dto';
 
 @ApiTags('compliance')
 @ApiBearerAuth()
@@ -34,22 +36,32 @@ export class ComplianceController {
   }
 
   @Post('dsar')
-  createDsar(@CurrentUser() user: AuthUser, @Body() body: { subjectEmail: string; type: 'export' | 'delete' | 'rectify'; reason?: string }) {
-    return this.dsar.create({ tenantId: user.tenantId, requestedBy: user.userId, ...body });
+  createDsar(@CurrentUser() user: AuthUser, @Body() body: CreateDsarRequestDto) {
+    return this.dsar.create({
+      tenantId: user.tenantId,
+      requestedBy: user.userId,
+      subjectEmail: body.subjectEmail,
+      type: body.type,
+      reason: body.reason,
+    });
   }
 
   @Post('dsar/:id/process-export')
-  processExport(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+  processExport(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string) {
     return this.dsar.processExport(user.tenantId, id);
   }
 
   @Post('dsar/:id/process-delete')
-  processDelete(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+  processDelete(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string) {
     return this.dsar.processDelete(user.tenantId, id);
   }
 
   @Post('dsar/:id/reject')
-  rejectDsar(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: { reason: string }) {
+  rejectDsar(
+    @CurrentUser() user: AuthUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: RejectDsarRequestDto,
+  ) {
     return this.dsar.reject(user.tenantId, id, body.reason);
   }
 
@@ -66,13 +78,18 @@ export class ComplianceController {
   }
 
   @Post('retention')
-  upsertPolicy(@CurrentUser() user: AuthUser, @Body() body: { dataType: string; retentionDays: number; enabled?: boolean }) {
-    return this.retention.upsertPolicy({ tenantId: user.tenantId, ...body });
+  upsertPolicy(@CurrentUser() user: AuthUser, @Body() body: UpsertRetentionPolicyDto) {
+    return this.retention.upsertPolicy({
+      tenantId: user.tenantId,
+      dataType: body.dataType,
+      retentionDays: body.retentionDays,
+      enabled: body.enabled,
+    });
   }
 
   @Post('retention/:id/run')
-  runPolicy(@Param('id') id: string) {
-    return this.retention.runPolicy(id);
+  runPolicy(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string) {
+    return this.retention.runPolicy(user.tenantId, id);
   }
 
   // ─── Access audit ───

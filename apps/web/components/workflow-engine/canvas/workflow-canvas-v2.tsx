@@ -141,28 +141,20 @@ function CanvasInner({
   // 全局快捷键(包括 Ctrl/⌘+S)
   useCanvasKeyboard({ onSave, enabled: editing && !readOnly });
 
-  // 首次进入若无位置, 自动布局一次
-  useEffect(() => {
-    const missing = nodes.some((n) => !n.position);
-    if (!missing || nodes.length === 0) return;
-    const layout = autoLayout(nodes, edges);
-    nodes.forEach((n) => {
-      if (!n.position) patchNodePosition(n.id, layout[n.id] ?? { x: 0, y: 0 });
-    });
-    setTimeout(() => flow.fitView({ duration: 280, padding: 0.18 }), 60);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // Definitions load after this canvas mounts. Derive missing positions for display
+  // so hydration cannot leave every node at the origin or mark a new view as dirty.
+  const fallbackPositions = useMemo(() => autoLayout(nodes, edges), [nodes, edges]);
 
   // 把 store 投射给 react-flow
   const rfNodes = useMemo<Node<RFNodeData>[]>(() =>
     nodes.map((n) => toReactFlowNode(
-      n,
+      n.position ? n : { ...n, position: fallbackPositions[n.id] ?? { x: 0, y: 0 } },
       schemaByType.get(n.type),
       runStatus[n.id],
       issuesByNode[n.id],
       selectedNodeIds.includes(n.id),
     )),
-  [nodes, schemaByType, runStatus, issuesByNode, selectedNodeIds]);
+  [nodes, fallbackPositions, schemaByType, runStatus, issuesByNode, selectedNodeIds]);
 
   const rfEdges = useMemo<Edge[]>(() =>
     edges.map((e) => ({
@@ -239,9 +231,10 @@ function CanvasInner({
     if (readOnly) return;
     const taken = new Set(nodes.map((n) => n.id));
     const id = shortId(type, taken);
+    const bounds = wrapRef.current?.getBoundingClientRect();
     const center = flow.screenToFlowPosition({
-      x: (wrapRef.current?.clientWidth ?? 600) / 2,
-      y: 220,
+      x: (bounds?.left ?? 0) + (bounds?.width ?? 600) / 2,
+      y: (bounds?.top ?? 0) + (bounds?.height ?? 440) / 2,
     });
     const isSticky = type === STICKY_TYPE;
     const node: CanvasNode = isSticky
@@ -256,8 +249,8 @@ function CanvasInner({
     nodes.forEach((n) => {
       const next = layout[n.id]; if (next) patchNodePosition(n.id, next);
     });
-    setTimeout(() => flow.fitView({ duration: 280, padding: 0.18 }), 60);
-  }, [nodes, edges, patchNodePosition, flow]);
+    setTimeout(() => flow.fitView({ duration: 280, maxZoom: 1, padding: { left: editing && !readOnly && !mobileViewer ? '256px' : '32px', right: '32px', top: '56px', bottom: '64px' } }), 60);
+  }, [nodes, edges, patchNodePosition, flow, editing, readOnly, mobileViewer]);
 
   // issueMap for minimap
   const minimapIssueMap = useMemo(() => {
@@ -280,7 +273,7 @@ function CanvasInner({
     : null;
 
   return (
-    <div className="flex flex-col h-full bg-cream-50 overflow-hidden">
+    <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden bg-cream-100 p-2 sm:p-3">
       {!mobileViewer && (
         <CanvasToolbar
           validation={validation}
@@ -296,7 +289,7 @@ function CanvasInner({
       {/* 画布全幅铺满, 目录/参数浮在其上 —— 无限画布 */}
       <div
         ref={wrapRef}
-        className="flex-1 relative min-h-0 bg-white"
+        className="material-inset relative min-h-0 flex-1 overflow-hidden rounded-[24px]"
         onDrop={onDrop}
         onDragOver={onDragOver}
       >
@@ -320,12 +313,12 @@ function CanvasInner({
             zoomOnScroll
             proOptions={{ hideAttribution: true }}
             fitView
-            fitViewOptions={{ padding: 0.18 }}
+            fitViewOptions={{ maxZoom: 1, padding: { left: editing && !readOnly && !mobileViewer ? '256px' : '32px', right: '32px', top: '56px', bottom: '64px' } }}
             minZoom={0.2}
             maxZoom={2.5}
           >
-            <Background gap={16} color="#e7e2d6" />
-            <Controls showInteractive={false} className="!bg-white !border !border-cream-400 !rounded-md !shadow-soft" />
+            <Background gap={24} size={1.3} color="var(--canvas-grid)" />
+            <Controls showInteractive={false} className="!bg-white !overflow-hidden !border !border-white !rounded-2xl !shadow-card" />
             {!mobileViewer && <CanvasMinimap issueMap={minimapIssueMap} runStatus={runStatus} />}
           </ReactFlow>
 
@@ -351,13 +344,13 @@ function CanvasInner({
             <NodePalette
               catalog={catalog}
               onAdd={addByType}
-              className="absolute top-3 left-3 z-20 w-48 max-h-[calc(100%-1.5rem)] shadow-lift"
+              className="absolute top-4 left-4 z-20 w-52 max-h-[calc(100%-2rem)]"
             />
           )}
 
           {/* 浮层:参数面板(右) —— 选中节点/边时才出现, 其余时间画布无遮挡 */}
           {!mobileViewer && (selectedNode || selectedEdge) && (
-            <aside className="absolute top-3 right-3 z-20 w-80 max-h-[calc(100%-1.5rem)] bg-white/97 backdrop-blur border border-cream-400 rounded-xl overflow-hidden flex flex-col shadow-lift">
+            <aside className="material-card absolute top-4 right-4 z-20 flex max-h-[calc(100%-2rem)] w-80 flex-col overflow-hidden rounded-[24px]">
               <NodeConfigPanel
                 selectedNode={selectedNode}
                 selectedEdge={selectedEdge}

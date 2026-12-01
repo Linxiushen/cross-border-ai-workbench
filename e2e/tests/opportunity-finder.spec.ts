@@ -13,9 +13,11 @@
  *     to make sure the controller contract is intact (tenant-scoped).
  */
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './_fixtures';
 import {
   API_BASE_URL,
+  ALLOW_MODEL_GENERATION,
+  MODEL_GENERATION_SKIP_REASON,
   authHeaders,
   loginFreshUser,
   waitForApi,
@@ -49,6 +51,7 @@ async function submitStep4(page: Page): Promise<void> {
 /* ───────────────────────────────  Tests  ─────────────────────────────── */
 
 test.describe('opportunity finder', () => {
+  test.skip(!ALLOW_MODEL_GENERATION, MODEL_GENERATION_SKIP_REASON);
   test('UI wizard creates a scan and lands on /scans/:id', async ({
     page,
     request,

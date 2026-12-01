@@ -20,12 +20,47 @@ import { GlobalExceptionFilter } from './common/http-exception.filter';
 import { initSentry } from './common/sentry.init';
 import { AuditInterceptor } from './modules/audit/audit.interceptor';
 import { MetricsInterceptor } from './modules/metrics/metrics.interceptor';
+import { createGracefulShutdown, drainShutdownHooks, quiesceHttpServer } from './common/graceful-shutdown';
+import { ScratchpadService } from './modules/agent/runtime/scratchpad.service';
+import { AgentService } from './modules/agent/agent.service';
+import { ScheduledTaskRunner } from './modules/scheduled-task/scheduled-task.runner';
+import { JobQueueService } from './modules/queue/job-queue.service';
+import { ImageScheduler } from './modules/image/image.scheduler';
+import { EvalService } from './modules/eval/eval.service';
 
 async function bootstrap() {
   const env = loadEnv();
   initSentry();
 
   const app = await NestFactory.create(AppModule, { bufferLogs: true, rawBody: true });
+  const logger = app.get(PinoLogger);
+  const shutdown = createGracefulShutdown({
+    // Stop producers and drain their persistence before app.close() can destroy
+    // Prisma. Every stop method is idempotent when Nest invokes its hook again.
+    beforeClose: async () => {
+      await drainShutdownHooks([
+        () => app.get(ScheduledTaskRunner).stopAndDrain(),
+        () => app.get(ImageScheduler).stopAndDrain(),
+        () => app.get(JobQueueService).stopAndDrain(),
+        async () => {
+          const evaluated = await Promise.allSettled([app.get(EvalService).stopAndDrain()]);
+          await app.get(AgentService).stopAndDrain();
+          if (evaluated[0].status === 'rejected') throw new Error('Evaluation drain failed');
+        },
+        () => quiesceHttpServer(app.getHttpServer()),
+      ], () => app.get(ScratchpadService).onModuleDestroy());
+    },
+    close: () => app.close(),
+    flushTracing: shutdownTracing,
+    log: (message) => logger.log(message),
+  });
+  app.use((_req: unknown, res: any, next: () => void) => {
+    if (shutdown.isStopping()) { res.setHeader('Connection', 'close'); res.status(503).json({ status: 'shutting_down' }); return; }
+    next();
+  });
+  // Keep handlers installed for repeated signals; cleanup runs exactly once.
+  process.on('SIGINT', () => { void shutdown.run('SIGINT'); });
+  process.on('SIGTERM', () => { void shutdown.run('SIGTERM'); });
 
   app.useLogger(app.get(PinoLogger));
   app.use(helmet({ contentSecurityPolicy: false }));
@@ -64,10 +99,7 @@ async function bootstrap() {
     .build();
   SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, swagger));
 
-  process.on('SIGTERM', async () => { await shutdownTracing(); process.exit(0); });
-
   await app.listen(env.API_PORT);
-  const logger = app.get(PinoLogger);
   logger.log(`API ready on http://localhost:${env.API_PORT}/api/v1  ·  docs: /api/docs  ·  env=${env.NODE_ENV}`);
 }
 

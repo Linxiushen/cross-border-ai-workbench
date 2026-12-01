@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { MCPTool, MCPToolContext, MCPToolDefinition, MCPToolResult } from '../mcp.types';
 import { SubagentService, SubagentKind, SUBAGENT_KINDS, KIND_LABELS } from './subagent.service';
+import { assertAgentRunActive } from '../../modules/agent/runtime/agent-runtime.interface';
 import { StructuredOutputService } from '../../modules/structured/structured-output.service';
 
 /**
@@ -86,6 +87,7 @@ export class MultiAgentPanelTool implements MCPTool {
   };
 
   async execute(input: any, ctx: MCPToolContext): Promise<MCPToolResult> {
+    await assertAgentRunActive(ctx);
     const subagent = this.moduleRef.get(SubagentService, { strict: false });
     const structured = this.moduleRef.get(StructuredOutputService, { strict: false });
 
@@ -108,7 +110,7 @@ export class MultiAgentPanelTool implements MCPTool {
     panel = panel.slice(0, 4);
 
     const rounds = Math.max(1, Math.min(Number(input?.rounds) || 1, 2));
-    const baseCtx = { tenantId: ctx.tenantId, userId: ctx.userId, parentConversationId: ctx.conversationId };
+    const baseCtx = { tenantId: ctx.tenantId, userId: ctx.userId, parentConversationId: ctx.conversationId, agentRunId: ctx.agentRunId, assertRunActive: ctx.assertRunActive, signal: ctx.signal };
 
     const intro = context ? `${question}\n\n【背景/数据】\n${context}` : question;
 
@@ -146,6 +148,7 @@ export class MultiAgentPanelTool implements MCPTool {
       `决策问题：${intro}\n\n各专家最终意见：\n` +
       finalViews.map((v) => `【${KIND_LABELS[v.kind]}】\n${v.view}`).join('\n\n') +
       `\n\n请按 schema 综合裁决。`;
+    await assertAgentRunActive(ctx);
     const judged = await structured.complete<any>({
       system: JUDGE_SYSTEM,
       user: judgeUser,
@@ -196,7 +199,7 @@ export class MultiAgentPanelTool implements MCPTool {
     subagent: SubagentService,
     panel: SubagentKind[],
     task: string,
-    baseCtx: { tenantId: string; userId: string; parentConversationId?: string },
+    baseCtx: Pick<MCPToolContext, 'tenantId' | 'userId' | 'agentRunId' | 'assertRunActive' | 'signal'> & { parentConversationId?: string },
   ): Promise<Array<{ kind: SubagentKind; ok: boolean; view: string; toolCalls: number }>> {
     return Promise.all(
       panel.map(async (kind) => {
@@ -205,6 +208,8 @@ export class MultiAgentPanelTool implements MCPTool {
           const view = String(r?.result ?? '').trim();
           return { kind, ok: !!view, view, toolCalls: r?.toolCallCount ?? 0 };
         } catch (e: any) {
+          baseCtx.signal?.throwIfAborted();
+          if (/^agent_run_(not_active|state_unavailable)$/.test(e?.message)) throw e;
           return { kind, ok: false, view: `(${KIND_LABELS[kind]} 未产出：${e?.message ?? 'error'})`, toolCalls: 0 };
         }
       }),

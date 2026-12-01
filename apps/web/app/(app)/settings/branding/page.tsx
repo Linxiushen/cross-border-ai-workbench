@@ -143,7 +143,7 @@ function Branding() {
   return (
     <main className="px-4 sm:px-6 lg:px-10 py-8 lg:py-12 max-w-6xl mx-auto">
       <header className="mb-8">
-        <h1 className="font-serif text-3xl text-ink-900">品牌定制</h1>
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 font-semibold">品牌定制</h1>
         <p className="text-ink-500 mt-2 text-sm max-w-2xl">
           自助配置你的品牌：logo、配色、邮件签名、自定义域名。配置后，登录页、邮件、API 文档都会显示你的品牌。
         </p>
@@ -247,7 +247,7 @@ function Branding() {
 }
 
 function PreviewPane({ b }: { b: Branding }) {
-  const primary = b.primary || '#CC785C';
+  const primary = b.primary || '#0F8F6F';
   const accent = b.accent || primary;
 
   return (

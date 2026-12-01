@@ -84,6 +84,7 @@ export function TemplateGallery() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="搜索模板名 / 标签…"
+            aria-label="搜索工作流模板名称或标签"
             className="w-full border border-cream-400 rounded px-3 py-2 text-sm focus:outline-none focus:border-claude-orange"
           />
           <div className="space-y-1">

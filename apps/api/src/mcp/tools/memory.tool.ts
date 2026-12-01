@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { MCPTool, MCPToolContext, MCPToolResult, MCPToolDefinition } from '../mcp.types';
 import { PrismaService } from '../../common/prisma.service';
 import { EmbeddingService } from '../../modules/embedding/embedding.service';
+import { abortable } from '../../common/abortable';
 
 const CATEGORIES = ['preference', 'brand', 'market', 'product', 'template', 'fact', 'other'] as const;
 
@@ -31,9 +32,13 @@ export class MemorySaveTool implements MCPTool {
   };
 
   async execute(input: any, ctx: MCPToolContext): Promise<MCPToolResult> {
+    ctx.signal?.throwIfAborted();
     const cat = (CATEGORIES as readonly string[]).includes(input.category) ? input.category : 'other';
     const embeddingText = `${input.key}: ${input.value}`;
-    const embedding = await this.embed.embed(embeddingText);
+    const embedding = await abortable(() => this.embed.embed(embeddingText, ctx.signal), ctx.signal);
+    ctx.signal?.throwIfAborted();
+    await ctx.assertRunActive?.();
+    ctx.signal?.throwIfAborted();
     const row = await this.prisma.userMemory.upsert({
       where: { tenantId_userId_key: { tenantId: ctx.tenantId, userId: ctx.userId, key: input.key } },
       create: { tenantId: ctx.tenantId, userId: ctx.userId, key: input.key, value: input.value, category: cat as any, embedding },
@@ -73,13 +78,15 @@ export class MemoryRecallTool implements MCPTool {
   };
 
   async execute(input: any, ctx: MCPToolContext): Promise<MCPToolResult> {
+    ctx.signal?.throwIfAborted();
     // 模式 1+2: key / category。仅当未提供 search 时走精确/列表模式，
     // 否则（即使同时给了 category/key）走语义搜索，并用 category 过滤候选。
     if (!input.search) {
-      const where: any = { tenantId: ctx.tenantId };
+      const where: any = { tenantId: ctx.tenantId, userId: ctx.userId };
       if (input.key) where.key = input.key;
       if (input.category) where.category = input.category;
-      const rows = await this.prisma.userMemory.findMany({ where, take: 50, orderBy: { updatedAt: 'desc' } });
+      const rows = await abortable(() => this.prisma.userMemory.findMany({ where, take: 50, orderBy: { updatedAt: 'desc' } }), ctx.signal);
+      ctx.signal?.throwIfAborted();
       return {
         output: { mode: 'exact', count: rows.length, items: rows.map((r) => ({ key: r.key, value: r.value, category: r.category })) },
         artifacts: [
@@ -95,14 +102,16 @@ export class MemoryRecallTool implements MCPTool {
     }
 
     // 模式 3: semantic search（可选按 category 过滤候选）
-    const qVec = await this.embed.embed(input.search);
-    const candidateWhere: any = { tenantId: ctx.tenantId };
+    const qVec = await abortable(() => this.embed.embed(input.search, ctx.signal), ctx.signal);
+    ctx.signal?.throwIfAborted();
+    const candidateWhere: any = { tenantId: ctx.tenantId, userId: ctx.userId };
     if (input.category) candidateWhere.category = input.category;
-    const candidates = await this.prisma.userMemory.findMany({
+    const candidates = await abortable(() => this.prisma.userMemory.findMany({
       where: candidateWhere,
       select: { id: true, key: true, value: true, category: true, embedding: true },
       take: 500, // 在前 500 条里跑相似度（生产用 pgvector index）
-    });
+    }), ctx.signal);
+    ctx.signal?.throwIfAborted();
     const topK = Math.min(input.top_k ?? 5, 20);
 
     const ranked = candidates

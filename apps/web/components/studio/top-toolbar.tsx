@@ -215,7 +215,7 @@ function ShapeOptions({ cfg, onChange }: { cfg: ToolConfig['shape']; onChange: (
           </button>
         ))}
       </div>
-      <ColorSwatch value={cfg.fill ?? '#CC785C'} onChange={(v) => onChange({ fill: v })} />
+      <ColorSwatch value={cfg.fill ?? '#0F8F6F'} onChange={(v) => onChange({ fill: v })} />
       <NumField label="描边" value={cfg.strokeWidth} onChange={(v) => onChange({ strokeWidth: Math.max(0, Math.min(50, v)) })} min={0} max={50} unit="px" w={60} />
     </>
   );

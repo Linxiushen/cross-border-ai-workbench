@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma.service';
 import { QuotaService } from './quota.service';
 import { BillingEventStore } from './event-store.service';
+import { expireSafeCreditHolds } from './hold-expiry';
 
 const HOLD_TTL_MINUTES = 15;
 
@@ -186,9 +187,38 @@ export class BillingService {
   }
 
   async commitHold(holdId: string, actualAmount?: number) {
+    if (actualAmount !== undefined && (!Number.isSafeInteger(actualAmount) || actualAmount < 0)) {
+      throw new BadRequestException('actualAmount must be a non-negative integer');
+    }
     const result = await this.prisma.$transaction(async (tx) => {
+      // Discover the tenant without locking, then consistently lock tenant ->
+      // hold. No billing path holding a hold row subsequently locks a tenant.
+      // revertHold/expiry only CAS the hold row, so they cannot invert this order.
+      const candidate = await tx.creditHold.findUnique({ where: { id: holdId } });
+      if (!candidate) throw new NotFoundException('hold not found');
+      const balance = await this.balanceWithLock(tx, candidate.tenantId);
+      await tx.$queryRaw`SELECT id FROM credit_holds WHERE id = ${holdId}::uuid FOR UPDATE`;
       const hold = await tx.creditHold.findUnique({ where: { id: holdId } });
       if (!hold) throw new NotFoundException('hold not found');
+      if (hold.status === 'committed') {
+        // Exact hold metadata is authoritative. Legacy references can cover
+        // several historical holds/debits, so never guess their association.
+        let entry = await tx.creditLedgerEntry.findFirst({
+          where: { tenantId: hold.tenantId, reason: 'consume', metadata: { path: ['holdId'], equals: holdId } },
+          orderBy: { id: 'desc' },
+        });
+        if (!entry) {
+          const reference = { tenantId: hold.tenantId, refType: hold.refType, refId: hold.refId };
+          const committedHolds = await tx.creditHold.count({ where: { ...reference, status: 'committed' } });
+          const legacy = committedHolds === 1 ? await tx.creditLedgerEntry.findMany({
+            where: { ...reference, reason: 'consume', metadata: { equals: Prisma.DbNull } },
+            orderBy: { id: 'desc' }, take: 2,
+          }) : [];
+          if (legacy.length === 1) entry = legacy[0];
+        }
+        if (!entry) throw new BadRequestException('committed hold has no matching ledger entry; reconciliation required');
+        return { entry, hold, charge: -entry.delta };
+      }
       if (hold.status !== 'held') throw new BadRequestException(`hold status=${hold.status}`);
 
       const charge = actualAmount ?? hold.amount;
@@ -196,7 +226,6 @@ export class BillingService {
         throw new BadRequestException('actualAmount cannot exceed hold amount');
       }
 
-      const balance = await this.balanceWithLock(tx, hold.tenantId);
       const entry = await tx.creditLedgerEntry.create({
         data: {
           tenantId: hold.tenantId,
@@ -205,6 +234,7 @@ export class BillingService {
           reason: 'consume',
           refType: hold.refType,
           refId: hold.refId,
+          metadata: { holdId },
         },
       });
       await tx.creditHold.update({
@@ -213,7 +243,7 @@ export class BillingService {
       });
       await this.quota.accumulate(tx, hold.tenantId, charge);
       return { entry, hold, charge };
-    });
+    }, { maxWait: 15_000, timeout: 30_000 });
     this.emitEvent({
       tenantId: result.hold.tenantId,
       type: 'credit_consume',
@@ -297,15 +327,12 @@ export class BillingService {
     });
   }
 
-  async expireOldHolds() {
-    const result = await this.prisma.creditHold.updateMany({
-      where: { status: 'held', expiresAt: { lt: new Date() } },
-      data: { status: 'expired' },
-    });
-    if (result.count > 0) {
-      this.logger.warn(`Expired ${result.count} stale credit holds`);
+  async expireOldHolds(tenantId?: string) {
+    const count = await expireSafeCreditHolds(this.prisma, tenantId);
+    if (count > 0) {
+      this.logger.warn(`Expired ${count} stale credit holds`);
     }
-    return result.count;
+    return count;
   }
 
   async listLedger(tenantId: string, limit = 50, cursor?: bigint) {
@@ -317,6 +344,9 @@ export class BillingService {
   }
 
   private async balanceWithLock(tx: Prisma.TransactionClient, tenantId: string): Promise<number> {
+    // A tenant row is stable even for an empty ledger. Locking only the latest
+    // ledger row lets waiting transactions read a superseded balance row.
+    await tx.$queryRaw`SELECT id FROM tenants WHERE id = ${tenantId}::uuid FOR UPDATE`;
     const rows = await tx.$queryRaw<Array<{ balance_after: number }>>`
       SELECT balance_after FROM credit_ledger
       WHERE tenant_id = ${tenantId}::uuid
@@ -330,7 +360,7 @@ export class BillingService {
   private async activeHoldsSum(tx: Prisma.TransactionClient, tenantId: string): Promise<number> {
     const rows = await tx.$queryRaw<Array<{ s: bigint | null }>>`
       SELECT COALESCE(SUM(amount), 0)::bigint AS s FROM credit_holds
-      WHERE tenant_id = ${tenantId}::uuid AND status = 'held' AND expires_at > NOW()
+      WHERE tenant_id = ${tenantId}::uuid AND status = 'held'
     `;
     return Number(rows[0]?.s ?? 0);
   }

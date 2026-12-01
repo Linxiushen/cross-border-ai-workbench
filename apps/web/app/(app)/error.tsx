@@ -13,10 +13,10 @@ export default function AppError({ error, reset }: { error: Error & { digest?: s
 
   const isDev = process.env.NODE_ENV !== 'production';
   return (
-    <div className="min-h-screen flex items-center justify-center px-6 bg-cream-100">
+    <div className="min-h-full flex items-center justify-center px-6 py-12 bg-cream-100">
       <div className="text-center max-w-2xl">
         <div className="text-5xl mb-4">🛠️</div>
-        <h1 className="font-serif text-2xl text-ink-900">这个页面出了点问题</h1>
+        <h1 className="font-sans text-2xl text-ink-900 font-semibold">这个页面出了点问题</h1>
         <p className="text-sm text-ink-500 mt-2">
           页面加载时遇到错误。可以重试,或返回仪表盘。
         </p>

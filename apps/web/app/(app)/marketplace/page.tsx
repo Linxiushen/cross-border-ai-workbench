@@ -135,6 +135,7 @@ function MarketplacePageInner() {
         <div className="relative w-full lg:w-80">
           <input
             type="search"
+            aria-label={t('searchPlaceholder')}
             placeholder={t('searchPlaceholder')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}

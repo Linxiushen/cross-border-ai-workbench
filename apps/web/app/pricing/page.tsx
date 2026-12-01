@@ -61,7 +61,7 @@ const PLANS: Plan[] = [
     credits: '按需 · 不限额',
     blurb: '大体量 / 合规要求高的企业，要私有化与 SLA。',
     features: ['不限席位', '私有部署 / BYOK', '专属模型与限额', '审计 · 合规 · DSAR', '99.9% SLA', '专属客户成功'],
-    cta: { label: '联系销售', href: '/contact' },
+    cta: { label: '联系维护者', href: 'https://github.com/Linxiushen/cross-border-ai-workbench/issues' },
   },
 ];
 
@@ -69,36 +69,38 @@ export default function PricingPage() {
   const [yearly, setYearly] = useState(false);
 
   return (
-    <main className="min-h-screen bg-cream-100">
+    <main className="min-h-screen bg-cream-200">
       <MarketingHeader active="pricing" />
 
-      <section className="max-w-6xl mx-auto px-6 pt-16 pb-10 text-center">
+      <section className="max-w-6xl mx-auto px-6 pt-14 pb-12 text-center">
         <div className="inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-ink-500">
           <span className="inline-block w-1.5 h-1.5 bg-claude-orange rounded-full" />
           Pricing · 定价
           <span className="inline-block w-1.5 h-1.5 bg-claude-orange rounded-full" />
         </div>
-        <h1 className="font-serif text-4xl md:text-5xl text-ink-900 mt-4 tracking-tightish">
-          按用量付费，<span className="text-claude-600">从免费开始</span>
+        <h1 className="text-4xl font-semibold md:text-5xl text-ink-900 mt-4 tracking-tight">
+          按用量付费，<span className="text-ink-500">从免费开始</span>
         </h1>
         <p className="mt-5 text-ink-500 max-w-2xl mx-auto">
           所有套餐都能用到全部 77 个工具与能力 —— 差别只在席位、额度与支持。注册即送 5,000 积分，不需要信用卡。
         </p>
 
         {/* 月付/年付切换 */}
-        <div className="mt-8 inline-flex items-center gap-1 p-1 rounded-full bg-white border border-cream-400 shadow-soft text-sm">
+        <div className="material-inset mt-8 inline-flex items-center gap-1 p-1.5 rounded-full bg-cream-100 text-sm">
           <button
             onClick={() => setYearly(false)}
-            className={`px-4 py-1.5 rounded-full transition-colors ${!yearly ? 'bg-ink-900 text-cream-50' : 'text-ink-600 hover:text-ink-900'}`}
+            aria-pressed={!yearly}
+            className={`min-h-10 px-5 rounded-full transition-colors ${!yearly ? 'bg-ink-900 text-cream-50 shadow-soft' : 'text-ink-600 hover:text-ink-900'}`}
           >
             月付
           </button>
           <button
             onClick={() => setYearly(true)}
-            className={`px-4 py-1.5 rounded-full transition-colors inline-flex items-center gap-1.5 ${yearly ? 'bg-ink-900 text-cream-50' : 'text-ink-600 hover:text-ink-900'}`}
+            aria-pressed={yearly}
+            className={`min-h-10 px-5 rounded-full transition-colors inline-flex items-center gap-1.5 ${yearly ? 'bg-ink-900 text-cream-50 shadow-soft' : 'text-ink-600 hover:text-ink-900'}`}
           >
             年付
-            <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${yearly ? 'bg-claude-500 text-white' : 'bg-claude-50 text-claude-700'}`}>省 20%</span>
+            <span className="tone-mint text-[10px] px-1.5 py-0.5 rounded-full text-ink-700">省 20%</span>
           </button>
         </div>
       </section>
@@ -114,7 +116,7 @@ export default function PricingPage() {
 
       {/* 积分说明 */}
       <section className="max-w-3xl mx-auto px-6 py-10 text-center">
-        <div className="rounded-2xl border border-cream-400/70 bg-white p-6">
+        <div className="material-card rounded-[24px] bg-white p-7">
           <div className="text-[11px] uppercase tracking-eyebrow text-claude-orange font-medium mb-2">积分怎么算</div>
           <p className="text-sm text-ink-600 leading-relaxed">
             一次对话、一张图、一次工具调用按实际消耗的积分计费，纯计算类工具几乎不耗积分。
@@ -125,10 +127,10 @@ export default function PricingPage() {
 
       {/* FAQ */}
       <section className="max-w-3xl mx-auto px-6 pb-16">
-        <h2 className="font-serif text-2xl text-ink-900 text-center mb-6">常见问题</h2>
+        <h2 className="text-2xl font-semibold tracking-tight text-ink-900 text-center mb-6">常见问题</h2>
         <div className="space-y-3">
           {FAQ.map((f) => (
-            <details key={f.q} className="group bg-white border border-cream-400/70 rounded-xl px-5 py-4">
+            <details key={f.q} className="material-card group bg-white rounded-[18px] px-5 py-5">
               <summary className="cursor-pointer list-none flex items-center justify-between text-sm font-medium text-ink-900">
                 {f.q}
                 <span className="text-ink-400 transition-transform group-open:rotate-45 text-lg leading-none">+</span>
@@ -138,7 +140,7 @@ export default function PricingPage() {
           ))}
         </div>
         <div className="mt-10 text-center">
-          <Link href="/register" className="inline-flex items-center gap-2 px-7 py-3 rounded-lg font-medium bg-ink-900 text-cream-50 shadow-lift hover:bg-ink-800 hover:-translate-y-[1px] transition-all">
+          <Link href="/register" className="inline-flex items-center gap-2 px-7 py-3 rounded-full text-sm font-medium bg-ink-900 text-cream-50 shadow-soft hover:bg-ink-800 transition-colors">
             免费开始 · 送 5000 积分
           </Link>
           <div className="mt-3 text-xs text-ink-400">不需要信用卡 · 30 秒注册</div>
@@ -158,30 +160,30 @@ function PlanCard({ plan, yearly }: { plan: Plan; yearly: boolean }) {
 
   return (
     <div
-      className={`relative flex flex-col rounded-2xl border p-6 transition-all duration-200 ${
+      className={`material-card relative flex flex-col rounded-[24px] p-6 transition-[transform,box-shadow] duration-200 ${
         plan.recommended
-          ? 'border-claude-300 bg-gradient-to-b from-white to-claude-50/40 shadow-lift'
-          : 'border-cream-400/70 bg-white shadow-soft hover:border-claude-200 hover:-translate-y-0.5'
+          ? 'tone-lavender shadow-lift'
+          : 'bg-white shadow-soft hover:-translate-y-0.5'
       }`}
     >
       {plan.recommended && (
-        <span className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-claude-orange text-white text-[11px] font-medium shadow-soft">
+        <span className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-ink-900 text-white text-[11px] font-medium shadow-soft">
           最受欢迎
         </span>
       )}
       <div className="flex items-baseline justify-between">
         <div>
-          <div className="font-serif text-xl text-ink-900">{plan.zh}</div>
+          <div className="text-xl font-semibold tracking-tight text-ink-900">{plan.zh}</div>
           <div className="text-[11px] uppercase tracking-eyebrow text-ink-400">{plan.name}</div>
         </div>
       </div>
 
       <div className="mt-4 min-h-[56px]">
         {custom ? (
-          <div className="font-serif text-3xl text-ink-900">定制</div>
+          <div className="text-3xl font-semibold tracking-tight text-ink-900">定制</div>
         ) : (
           <div className="flex items-end gap-1">
-            <span className="font-serif text-4xl text-ink-900 tracking-tightish">${shownPrice}</span>
+            <span className="text-4xl font-semibold tabular-nums text-ink-900 tracking-tight">${shownPrice}</span>
             <span className="pb-1.5 text-sm text-ink-500">/ {free ? '永久免费' : '月'}</span>
           </div>
         )}
@@ -190,15 +192,15 @@ function PlanCard({ plan, yearly }: { plan: Plan; yearly: boolean }) {
         )}
       </div>
 
-      <div className="mt-1 text-sm text-claude-700 font-medium">{plan.credits}</div>
+      <div className="mt-1 text-sm text-ink-700 font-medium">{plan.credits}</div>
       <p className="mt-2 text-xs text-ink-500 leading-relaxed min-h-[36px]">{plan.blurb}</p>
 
       <Link
         href={plan.cta.href}
-        className={`mt-5 inline-flex items-center justify-center px-4 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 ${
+        className={`mt-5 inline-flex min-h-11 items-center justify-center px-4 py-2.5 rounded-full text-sm font-medium transition-colors duration-150 ${
           plan.recommended
-            ? 'bg-claude-orange text-white shadow-soft hover:bg-claude-600 hover:-translate-y-[1px]'
-            : 'bg-white border border-cream-400 text-ink-800 hover:border-ink-400 hover:bg-cream-50'
+            ? 'bg-ink-900 text-white shadow-soft hover:bg-ink-800'
+            : 'bg-cream-100 text-ink-800 hover:bg-cream-200'
         }`}
       >
         {plan.cta.label}
@@ -207,7 +209,7 @@ function PlanCard({ plan, yearly }: { plan: Plan; yearly: boolean }) {
       <ul className="mt-6 space-y-2.5 border-t border-cream-300 pt-5">
         {plan.features.map((f) => (
           <li key={f} className="flex items-start gap-2 text-sm text-ink-700">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="rgb(204,120,92)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="mt-0.5 shrink-0" aria-hidden>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="mt-0.5 shrink-0 text-ink-700" aria-hidden>
               <polyline points="20 6 9 17 4 12" />
             </svg>
             {f}

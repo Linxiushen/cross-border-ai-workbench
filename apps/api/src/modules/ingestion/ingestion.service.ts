@@ -5,10 +5,15 @@ import { RagService } from '../rag/rag.service';
 import { StorageService } from '../storage/storage.service';
 import { extractReadable } from './html-readability';
 import { extractPdfText } from './pdf-extractor';
+import { GatewayHttpService } from '../model-gateway/gateway-http.service';
+import { readResponseBytes, requestPublicHttp } from '../../common/public-http';
+import type { IngestionJobStatus } from '@prisma/client';
 
 const QUEUE_NAME = 'document-ingestion';
 const MAX_BYTES = 25 * 1024 * 1024; // 25MB
 const FETCH_TIMEOUT_MS = 30_000;
+const INGESTION_TIMEOUT_MS = 5 * 60_000;
+type IngestionAttempt = { id: string; tenantId: string; attempt: number };
 
 interface IngestionJobPayload {
   jobId: string;
@@ -46,6 +51,7 @@ export class IngestionService implements OnModuleInit {
     private readonly queue: JobQueueService,
     private readonly rag: RagService,
     private readonly storage: StorageService,
+    private readonly http: GatewayHttpService,
   ) {}
 
   onModuleInit() {
@@ -63,11 +69,19 @@ export class IngestionService implements OnModuleInit {
     title?: string;
     tags?: string[];
   }): Promise<{ jobId: string }> {
+    if (!['url', 'html_paste', 'pdf_upload'].includes(input.source)) throw new BadRequestException('unsupported ingestion source; DOCX ingestion is not available');
+    if (input.uri !== undefined && (typeof input.uri !== 'string' || !input.uri || input.uri.length > 4096)) throw new BadRequestException('invalid ingestion URI');
+    if (input.title !== undefined && (typeof input.title !== 'string' || input.title.length > 200)) throw new BadRequestException('title must be at most 200 characters');
+    if (input.tags !== undefined && (!Array.isArray(input.tags) || input.tags.length > 32 || input.tags.some(tag => typeof tag !== 'string' || !tag || tag.length > 64))) throw new BadRequestException('invalid ingestion tags');
+    if (input.rawText !== undefined && (typeof input.rawText !== 'string' || Buffer.byteLength(input.rawText) > 2 * 1024 * 1024)) throw new BadRequestException('pasted HTML exceeds the 2 MB limit');
     if (input.source === 'url' && !input.uri) throw new BadRequestException('uri required for url ingestion');
     if (input.source === 'html_paste' && !input.rawText) throw new BadRequestException('rawText required for html_paste');
     if (input.source === 'pdf_upload' && !input.uri) throw new BadRequestException('uri (S3 key) required for pdf_upload');
+    if (input.source === 'url') this.validatePublicUrl(input.uri!);
+    if (input.source === 'pdf_upload') await this.ownedPdf(input.tenantId, input.uri!);
 
-    const job = await this.prisma.ingestionJob.create({
+    return this.prisma.$transaction(async tx => {
+    const job = await tx.ingestionJob.create({
       data: {
         tenantId: input.tenantId,
         userId: input.userId ?? null,
@@ -79,9 +93,9 @@ export class IngestionService implements OnModuleInit {
       },
     });
 
-    await this.queue.enqueue(
-      QUEUE_NAME,
-      {
+    await tx.jobQueueItem.create({ data: {
+      queue: QUEUE_NAME,
+      payload: {
         jobId: job.id,
         source: input.source,
         uri: input.uri,
@@ -90,11 +104,12 @@ export class IngestionService implements OnModuleInit {
         title: input.title,
         tags: input.tags,
         rawText: input.rawText,
-      } satisfies IngestionJobPayload,
-      { maxAttempts: 3, priority: 50 },
-    );
+      },
+      maxAttempts: 3, priority: 50, runAt: new Date(),
+    } });
 
     return { jobId: job.id };
+    });
   }
 
   async getJob(tenantId: string, jobId: string) {
@@ -107,32 +122,46 @@ export class IngestionService implements OnModuleInit {
     return this.prisma.ingestionJob.findMany({
       where: { tenantId },
       orderBy: { createdAt: 'desc' },
-      take: Math.min(limit, 200),
+      take: Number.isFinite(limit) ? Math.min(Math.max(Math.trunc(limit), 1), 200) : 50,
     });
   }
 
   // ─── Worker handler ───
 
-  private async handleJob(payload: IngestionJobPayload): Promise<void> {
-    await this.markPhase(payload.jobId, 'fetching', 5, 'starting');
+  private async handleJob(payload: IngestionJobPayload, delivery?: { attempts: number }): Promise<void> {
+    const job = await this.prisma.ingestionJob.findFirst({ where: { id: payload.jobId, tenantId: payload.tenantId } });
+    if (!job || job.status === 'done' || job.resultDocId) return;
+    if (job.source !== payload.source || job.uri !== (payload.uri ?? null) || job.userId !== (payload.userId ?? null)) throw new Error('Ingestion job ownership or source mismatch');
+    const attempt = delivery?.attempts ?? job.attempt + 1;
+    if (!Number.isInteger(attempt) || attempt < 1) throw new Error('Invalid ingestion attempt');
+    const scope: IngestionAttempt = { id: job.id, tenantId: job.tenantId, attempt };
+    const claimed = await this.prisma.ingestionJob.updateMany({
+      where: { id: job.id, tenantId: job.tenantId, attempt: { lt: attempt }, status: { not: 'done' }, resultDocId: null },
+      data: { attempt, status: 'fetching', progressPct: 5, progressPhase: 'starting', startedAt: new Date(), finishedAt: null, errorMessage: null },
+    });
+    if (claimed.count !== 1) return;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(new Error('Document ingestion timed out')), INGESTION_TIMEOUT_MS);
+    const phase = (status: IngestionJobStatus, pct: number, detail: string) => this.markPhase(scope, status, pct, detail);
     let text = '';
-    let title = payload.title ?? null;
+    let title = job.title ?? null;
 
     try {
       if (payload.source === 'html_paste' && payload.rawText) {
+        if (Buffer.byteLength(payload.rawText) > 2 * 1024 * 1024) throw new BadRequestException('pasted HTML exceeds the 2 MB limit');
         const r = extractReadable(payload.rawText);
         text = r.text;
         if (!title) title = r.title ?? 'pasted HTML';
       } else if (payload.source === 'url' && payload.uri) {
-        const r = await this.fetchUrl(payload.uri, payload.jobId);
+        await phase('fetching', 20, 'downloading public page');
+        const r = await this.fetchUrl(payload.uri, ctrl.signal);
         const extracted = extractReadable(r);
         text = extracted.text;
         if (!title) title = extracted.title ?? payload.uri;
       } else if (payload.source === 'pdf_upload' && payload.uri) {
-        // 生产: 从 S3 拉 buffer；这里给 placeholder（实际 S3 client 用现有 StorageModule）
-        await this.markPhase(payload.jobId, 'fetching', 20, 'downloading from S3');
-        const buf = await this.fetchS3Object(payload.uri);
-        await this.markPhase(payload.jobId, 'parsing', 40, `parsing PDF (${buf.length} bytes)`);
+        await phase('fetching', 20, 'downloading from S3');
+        const buf = await this.fetchS3Object(payload.tenantId, payload.uri, ctrl.signal);
+        await phase('parsing', 40, `parsing PDF (${buf.length} bytes)`);
         const r = extractPdfText(buf);
         text = r.text;
         if (!title) title = `PDF (${r.pageCount} pages)`;
@@ -145,8 +174,9 @@ export class IngestionService implements OnModuleInit {
         throw new Error('extracted text too short (<50 chars) — file may be image-based or empty');
       }
 
-      await this.markPhase(payload.jobId, 'chunking', 70, `extracted ${text.length} chars`);
-      await this.markPhase(payload.jobId, 'embedding', 80, 'computing embeddings');
+      ctrl.signal.throwIfAborted();
+      await phase('chunking', 70, `extracted ${text.length} chars`);
+      await phase('embedding', 80, 'computing embeddings');
 
       // ingest 走 RagService —— 它会切块 + embed
       const ingested = await this.rag.ingest({
@@ -156,89 +186,91 @@ export class IngestionService implements OnModuleInit {
         text,
         source: payload.source,
         uri: payload.uri,
-        tags: payload.tags,
+        tags: job.tags,
+        docId: job.id,
+        signal: ctrl.signal,
       });
 
-      await this.prisma.ingestionJob.update({
-        where: { id: payload.jobId },
+      ctrl.signal.throwIfAborted();
+      await this.prisma.ingestionJob.updateMany({
+        where: scope,
         data: {
           status: 'done',
           progressPct: 100,
           progressPhase: `ingested ${ingested.chunkCount} chunks`,
           resultDocId: ingested.docId,
           finishedAt: new Date(),
-          bytesProcessed: BigInt(text.length),
+          bytesProcessed: BigInt(Buffer.byteLength(text)),
+          errorMessage: null,
         },
       });
       this.logger.log(`ingestion done job=${payload.jobId} doc=${ingested.docId} chunks=${ingested.chunkCount}`);
     } catch (e: any) {
-      await this.prisma.ingestionJob.update({
-        where: { id: payload.jobId },
-        data: { status: 'failed', errorMessage: e.message?.slice(0, 2000) ?? String(e), finishedAt: new Date() },
+      const message = e instanceof BadRequestException ? e.message.slice(0, 500) : 'Document ingestion failed; check source access, supported text format and size limits';
+      await this.prisma.ingestionJob.updateMany({
+        where: { ...scope, status: { not: 'done' } },
+        data: { status: 'failed', errorMessage: message, finishedAt: new Date() },
       });
-      throw e; // 让 job_queue 走 retry
-    }
+      throw new Error(message); // Safe diagnostic for durable queue retry.
+    } finally { clearTimeout(timer); }
   }
 
-  private async markPhase(jobId: string, status: any, pct: number, detail: string) {
-    await this.prisma.ingestionJob.update({
-      where: { id: jobId },
-      data: { status, progressPct: pct, progressPhase: detail, startedAt: { set: new Date() } as any },
-    }).catch(() => {});
+  private async markPhase(scope: IngestionAttempt, status: IngestionJobStatus, pct: number, detail: string) {
+    const result = await this.prisma.ingestionJob.updateMany({
+      where: { ...scope, status: { not: 'done' } },
+      data: { status, progressPct: pct, progressPhase: detail },
+    });
+    if (result.count !== 1) throw new Error('Ingestion attempt is no longer current');
   }
 
   /** URL fetch with SSRF protection + size limit */
-  private async fetchUrl(url: string, jobId: string): Promise<string> {
-    const u = new URL(url);
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') {
-      throw new Error(`unsupported scheme: ${u.protocol}`);
-    }
-    // SSRF block internal hosts
-    const host = u.hostname.toLowerCase();
-    if (host === 'localhost' || /^(127|10|169\.254|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(host)) {
-      throw new Error(`URL points to internal address: ${host}`);
-    }
-
-    await this.markPhase(jobId, 'fetching', 20, `GET ${url}`);
+  private async fetchUrl(url: string, parentSignal?: AbortSignal): Promise<string> {
+    this.validatePublicUrl(url);
     const ctrl = new AbortController();
+    const signal = parentSignal ? AbortSignal.any([ctrl.signal, parentSignal]) : ctrl.signal;
     const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
     try {
-      const res = await fetch(url, {
+      const res = await requestPublicHttp(this.http, url, {
         headers: { 'User-Agent': 'Neptune-Ingestion/1.0' },
-        signal: ctrl.signal,
+        signal, timeoutMs: FETCH_TIMEOUT_MS, maxResponseBytes: MAX_BYTES, maxRedirects: 3,
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
-      const cl = res.headers.get('content-length');
-      if (cl && parseInt(cl, 10) > MAX_BYTES) throw new Error(`response too large (${cl} bytes > ${MAX_BYTES})`);
-      const text = await res.text();
-      if (text.length > MAX_BYTES) throw new Error(`response too large (${text.length} bytes > ${MAX_BYTES})`);
-      return text;
+      if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new Error(`Page returned HTTP ${res.status}`); }
+      return (await readResponseBytes(res, MAX_BYTES, signal)).toString('utf8');
     } finally {
       clearTimeout(timer);
     }
   }
 
-  /**
-   * S3 object fetch —— 走 StorageService(S3/MinIO)。
-   *   - uri 已是 http(s) → 直接当 presigned URL 拉取
-   *   - 否则按 S3 key 处理:用 StorageService 签发只读 URL 再拉取(无需把整个 SDK stream 拽进来)
-   * 带大小上限(先看 content-length,再兜底校验已读字节数)。
-   */
-  private async fetchS3Object(uri: string): Promise<Buffer> {
-    let url = uri;
-    if (!/^https?:\/\//.test(uri)) {
-      url = await this.storage.createReadUrl(uri); // S3 key → 只读签名 URL
-    }
+  private validatePublicUrl(raw: string): void {
+    let url: URL;
+    try { url = new URL(raw); } catch { throw new BadRequestException('invalid public page URL'); }
+    if (url.username || url.password || url.hash || ['localhost', 'localhost.localdomain'].includes(url.hostname.toLowerCase())) throw new BadRequestException('invalid public page URL');
+    this.http.validateUrl(`${url.origin}${url.pathname}`, true);
+  }
+
+  private async ownedPdf(tenantId: string, uri: string): Promise<string> {
+    const storageUrl = uri.startsWith('s3://') ? uri : `s3://${this.storage.bucket}/${uri}`;
+    const asset = await this.prisma.asset.findFirst({ where: {
+      tenantId, kind: 'upload', mimeType: 'application/pdf', moderationStatus: 'passed',
+      OR: [{ storageUrl }, { cdnUrl: uri }],
+    } });
+    if (!asset) throw new NotFoundException('Upload and confirm a PDF asset in the current workspace first');
+    const prefix = `s3://${this.storage.bucket}/`;
+    if (!asset.storageUrl.startsWith(prefix)) throw new BadRequestException('PDF storage location is invalid');
+    const key = asset.storageUrl.slice(prefix.length);
+    if (!key.startsWith(`upload/${tenantId}/`) || key.includes('..') || !asset.sizeBytes || asset.sizeBytes > BigInt(MAX_BYTES)) throw new BadRequestException('PDF exceeds allowed storage or size limits');
+    return key;
+  }
+
+  private async fetchS3Object(tenantId: string, uri: string, parentSignal?: AbortSignal): Promise<Buffer> {
+    const key = await this.ownedPdf(tenantId, uri);
     const ctrl = new AbortController();
+    const signal = parentSignal ? AbortSignal.any([ctrl.signal, parentSignal]) : ctrl.signal;
     const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
     try {
-      const res = await fetch(url, { signal: ctrl.signal });
-      if (!res.ok) throw new Error(`S3 fetch failed: HTTP ${res.status}`);
-      const cl = res.headers.get('content-length');
-      if (cl && parseInt(cl, 10) > MAX_BYTES) throw new Error(`PDF too large (${cl} bytes > ${MAX_BYTES})`);
-      const ab = await res.arrayBuffer();
-      if (ab.byteLength > MAX_BYTES) throw new Error(`PDF too large (${ab.byteLength} bytes)`);
-      return Buffer.from(ab);
+      const result = await this.storage.readObject(key, { maxBytes: MAX_BYTES, signal });
+      if (result.contentType?.split(';')[0].trim().toLowerCase() !== 'application/pdf' || !result.body.subarray(0, 5).equals(Buffer.from('%PDF-'))) throw new BadRequestException('Stored file is not a PDF');
+      return result.body;
     } finally {
       clearTimeout(timer);
     }

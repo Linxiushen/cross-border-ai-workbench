@@ -1,8 +1,12 @@
-import { Injectable, Logger, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
 import { PrismaService } from '../../common/prisma.service';
 import { openSecret, sealSecret } from '../ssh/secret-box';
+import { GatewayHttpService } from '../model-gateway/gateway-http.service';
+import { readResponseBytes, requestPublicHttp } from '../../common/public-http';
+import { assertPublicHttpUrl } from '../../common/ssrf-guard';
 
 /**
  * 真 ESM 动态导入 —— openid-client v6 是 ESM-only。api 用 tsconfig module=commonjs 编译，
@@ -13,6 +17,12 @@ const esmImport: (m: string) => Promise<any> = new Function('m', 'return import(
 
 const STATE_TTL_MS = 10 * 60 * 1000;
 
+function publicIdp(row: any) {
+  return { id: row.id, tenantId: row.tenantId, type: row.type, emailDomain: row.emailDomain, issuer: row.issuer,
+    clientId: row.clientId, hasClientSecret: Boolean(row.clientSecret), entryPoint: row.entryPoint, cert: row.cert,
+    active: row.active, createdAt: row.createdAt, updatedAt: row.updatedAt };
+}
+
 /**
  * SSO Service
  *
@@ -22,12 +32,8 @@ const STATE_TTL_MS = 10 * 60 * 1000;
  *   3. 返回 authorize URL（含 state + nonce）
  *   4. IdP 回调 /sso/oidc/callback → 后端换 code 拿 id_token → 创建/查 user → 签自己的 JWT
  *
- * SAML 类似但走 POST binding
- *
- * 简化版（此实现）:
- *   - 不集成完整 openid-client / passport-saml 的复杂回调
- *   - 用 mock 流程：POST /sso/mock-callback 直接传 email + 企业 IdP 标识
- *   - 真正生产部署再补 OIDC discovery / SAML XML 解析
+ * OIDC uses openid-client with PKCE, nonce and authenticated state.
+ * SAML is unavailable and returns the regular-login fallback.
  */
 @Injectable()
 export class SsoService {
@@ -36,11 +42,12 @@ export class SsoService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
+    private readonly http: GatewayHttpService,
   ) {}
 
   /** 列出所有 tenant 的 IdP（admin 用） */
-  listIdps(tenantId: string) {
-    return this.prisma.idpConfig.findMany({ where: { tenantId } });
+  async listIdps(tenantId: string) {
+    return (await this.prisma.idpConfig.findMany({ where: { tenantId } })).map(publicIdp);
   }
 
   /** 配置一个 IdP（admin 用） */
@@ -53,12 +60,23 @@ export class SsoService {
     clientSecret?: string;
     entryPoint?: string;
     cert?: string;
-  }) {
-    return this.prisma.idpConfig.upsert({
-      where: { emailDomain: opts.emailDomain },
-      create: opts as any,
-      update: opts as any,
-    });
+  }, actorUserId: string) {
+    const member = await this.prisma.membership.findUnique({ where: { tenantId_userId: { tenantId: opts.tenantId, userId: actorUserId } }, select: { role: true } });
+    if (!member || !['owner', 'admin'].includes(member.role)) throw new ForbiddenException('Tenant owner or admin permission is required to manage SSO');
+    const emailDomain = opts.emailDomain?.trim().toLowerCase();
+    if (!emailDomain || emailDomain.length > 253 || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(emailDomain)) throw new BadRequestException('Invalid SSO email domain');
+    if (opts.type !== 'oidc') throw new BadRequestException('Only OIDC login is supported');
+    if (opts.issuer) assertPublicHttpUrl(opts.issuer, 'OIDC issuer');
+    const existing = await this.prisma.idpConfig.findUnique({ where: { emailDomain } });
+    if (existing && existing.tenantId !== opts.tenantId) throw new BadRequestException('SSO email domain is already configured');
+    const data = { tenantId: opts.tenantId, type: opts.type, emailDomain, issuer: opts.issuer, clientId: opts.clientId, clientSecret: opts.clientSecret, entryPoint: opts.entryPoint, cert: opts.cert };
+    try {
+      const saved = await this.prisma.idpConfig.upsert({ where: { emailDomain, tenantId: opts.tenantId }, create: data, update: data });
+      return publicIdp(saved);
+    } catch (error: any) {
+      if (error?.code === 'P2002') throw new BadRequestException('SSO email domain is already configured');
+      throw error;
+    }
   }
 
   /** 用户输入企业邮箱，返回应该跳到哪个 IdP 的真实 authorize URL */
@@ -89,13 +107,29 @@ export class SsoService {
 
   /** OIDC discovery（带 10 分钟缓存，避免每次登录都打 .well-known）。 */
   private async oidcConfig(idp: { id: string; issuer: string | null; clientId: string | null; clientSecret: string | null }): Promise<any> {
-    const key = `${idp.issuer}|${idp.clientId}`;
+    const key = JSON.stringify([idp.id, idp.issuer, idp.clientId, createHash('sha256').update(idp.clientSecret ?? '').digest('hex')]);
     const hit = this.discoveryCache.get(key);
     if (hit && Date.now() - hit.at < STATE_TTL_MS) return hit.config;
     const client = await esmImport('openid-client');
-    const config = await client.discovery(new URL(idp.issuer!), idp.clientId!, idp.clientSecret ?? undefined);
+    const config = await client.discovery(new URL(idp.issuer!), idp.clientId!, idp.clientSecret ?? undefined, undefined, {
+      [client.customFetch]: (url: string, options: RequestInit) => this.oidcFetch(url, options),
+    });
     this.discoveryCache.set(key, { config, at: Date.now() });
+    while (this.discoveryCache.size > 128) this.discoveryCache.delete(this.discoveryCache.keys().next().value!);
     return config;
+  }
+
+  /** Applies public DNS pinning and byte limits to discovery, token and JWKS
+   * endpoints, including endpoint URLs returned by provider metadata. */
+  private async oidcFetch(url: string, options: RequestInit = {}): Promise<Response> {
+    const body = options.body instanceof URLSearchParams ? options.body.toString() : options.body;
+    if (body != null && typeof body !== 'string') throw new BadRequestException('Unsupported OIDC request body');
+    const response = await requestPublicHttp(this.http, String(url), {
+      method: options.method ?? 'GET', headers: Object.fromEntries(new Headers(options.headers).entries()),
+      body: body ?? undefined, signal: options.signal ?? undefined, timeoutMs: 15_000, maxResponseBytes: 1024 * 1024,
+    });
+    const bytes = await readResponseBytes(response, 1024 * 1024, options.signal ?? undefined);
+    return new Response(new Uint8Array(bytes), { status: response.status, statusText: response.statusText, headers: response.headers });
   }
 
   /** 第 1 步：discovery + PKCE + nonce → 真实 authorize URL（state 用 AES-GCM 加密承载 verifier/nonce/idpId）。 */

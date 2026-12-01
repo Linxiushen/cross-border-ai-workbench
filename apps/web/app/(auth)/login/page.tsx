@@ -4,6 +4,8 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
+import { ArrowRight, CircleAlert, LoaderCircle } from 'lucide-react';
+import { AuthField, AuthPasswordField, AuthShell } from '@/components/auth/auth-shell';
 import { api, setToken } from '@/lib/api';
 import { friendlyError } from '@/lib/error-message';
 
@@ -22,7 +24,7 @@ export default function LoginPage() {
     try {
       const res = await api.login(email, password);
       setToken(res.accessToken, res.refreshToken);
-      router.push('/chat');
+      router.push('/workstation');
     } catch (err: any) {
       setError(friendlyError(err, t('loginFailed')));
     } finally {
@@ -31,53 +33,71 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center px-6 bg-cream-100">
-      <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <Link href="/" className="inline-flex items-center gap-2">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden>
-              <circle cx="12" cy="12" r="9" stroke="rgb(204,120,92)" strokeWidth="1.5" />
-              <path d="M5 11.5C8 9 10 9 12 11.5C14 14 16 14 19 11.5" stroke="rgb(204,120,92)" strokeWidth="1.5" strokeLinecap="round" />
-              <circle cx="12" cy="12" r="1.4" fill="rgb(204,120,92)" />
-            </svg>
-            <span className="font-serif text-xl">Neptune.AI</span>
+    <AuthShell workspaceLabel={t('workspaceLabel')} secureLabel={t('secureAccess')}>
+      <form onSubmit={onSubmit}>
+        <div className="mb-6">
+          <h1 className="text-[28px] font-semibold tracking-tight text-ink-900">{t('loginHint')}</h1>
+          <p className="mt-2 text-sm leading-6 text-ink-500">{t('loginSubtitle')}</p>
+        </div>
+
+        <fieldset disabled={loading} className="space-y-4 disabled:opacity-70">
+          <AuthField
+            id="login-email"
+            type="email"
+            required
+            autoComplete="email"
+            inputMode="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            label={t('email')}
+            placeholder="name@company.com"
+            hasError={!!error}
+          />
+          <AuthPasswordField
+            id="login-password"
+            required
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            label={t('password')}
+            hasError={!!error}
+            showPasswordLabel={t('showPassword')}
+            hidePasswordLabel={t('hidePassword')}
+          />
+        </fieldset>
+
+        {error && (
+          <div role="alert" className="mt-4 flex items-start gap-2 rounded-[14px] border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700">
+            <CircleAlert size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-ink-900 px-4 text-sm font-medium text-white shadow-soft transition-[background-color,box-shadow,transform] hover:bg-ink-800 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-ink-300 disabled:shadow-none disabled:active:scale-100"
+        >
+          {loading ? (
+            <>
+              <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
+              {t('loggingIn')}
+            </>
+          ) : (
+            <>
+              {t('login')}
+              <ArrowRight size={16} strokeWidth={1.8} aria-hidden="true" />
+            </>
+          )}
+        </button>
+
+        <div className="mt-6 border-t border-cream-300 pt-5 text-center text-sm text-ink-500">
+          {t('noAccount')}{' '}
+          <Link href="/register" className="font-medium text-ink-900 underline decoration-ink-200 underline-offset-4 transition-colors hover:decoration-ink-700">
+            {t('register')}
           </Link>
         </div>
-        <form onSubmit={onSubmit} className="bg-white border border-cream-400 rounded-2xl p-8 space-y-5">
-          <div>
-            <h1 className="font-serif text-2xl text-ink-900">{t('loginHint')}</h1>
-            <p className="text-sm text-ink-500 mt-1">{t('loginSubtitle')}</p>
-          </div>
-          <fieldset disabled={loading} className="space-y-3 disabled:opacity-70">
-            <label htmlFor="login-email" className="sr-only">{t('email')}</label>
-            <input
-              id="login-email" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)}
-              placeholder={t('email')} aria-invalid={!!error}
-              className="w-full px-4 py-3 bg-cream-50 border border-cream-400 rounded-lg text-ink-900 placeholder-ink-400 focus:outline-none focus:border-claude-500 focus:bg-white"
-            />
-            <label htmlFor="login-password" className="sr-only">{t('password')}</label>
-            <input
-              id="login-password" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)}
-              placeholder={t('password')} aria-invalid={!!error}
-              className="w-full px-4 py-3 bg-cream-50 border border-cream-400 rounded-lg text-ink-900 placeholder-ink-400 focus:outline-none focus:border-claude-500 focus:bg-white"
-            />
-          </fieldset>
-          {error && (
-            <div role="alert" className="rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm px-3 py-2">
-              {error}
-            </div>
-          )}
-          <button
-            type="submit" disabled={loading}
-            className="w-full py-3 bg-ink-900 hover:bg-ink-800 disabled:bg-ink-400 disabled:cursor-not-allowed text-cream-50 rounded-lg font-medium transition-colors"
-          >
-            {loading ? t('loggingIn') : t('login')}
-          </button>
-          <div className="text-sm text-center text-ink-500">
-            {t('noAccount')}<Link href="/register" className="text-claude-600 hover:text-claude-700">{t('register')}</Link>
-          </div>
-        </form>
-      </div>
-    </main>
+      </form>
+    </AuthShell>
   );
 }

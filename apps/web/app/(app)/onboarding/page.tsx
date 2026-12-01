@@ -153,7 +153,7 @@ function OnboardingInner() {
         <div className="text-[11px] uppercase tracking-eyebrow text-claude-orange font-medium">
           Onboarding · 入门向导
         </div>
-        <h1 className="mt-2 font-serif text-3xl text-ink-900 leading-tight">
+        <h1 className="mt-2 font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 leading-tight font-semibold">
           5 步走完，激活你的 Neptune 工作台
         </h1>
         <p className="mt-2 text-sm text-ink-600">

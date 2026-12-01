@@ -72,7 +72,7 @@ function Inner() {
         <div className="text-[10px] uppercase tracking-eyebrow text-claude-orange font-medium mb-1">
           SETTINGS · APPROVAL POLICIES
         </div>
-        <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">审批策略</h1>
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">审批策略</h1>
         <p className="text-sm text-ink-500 mt-2">
           决定 Agent 在做哪些破坏性操作前需要人工批准。命中策略的请求会进入<a className="underline text-claude-orange ml-1" href="/admin/approvals">审批中心</a>等待管理员处理。
         </p>

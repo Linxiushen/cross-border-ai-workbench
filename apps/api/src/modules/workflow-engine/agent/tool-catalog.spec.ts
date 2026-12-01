@@ -25,6 +25,18 @@ describe('buildCatalog', () => {
     const specs = buildCatalog(source(ACTIONS), ['knowledge_search', 'does_not_exist']);
     expect(specs.map((s) => s.name)).toEqual(['knowledge_search']);
   });
+  it('keeps new actions out of the default set and honors an explicitly empty grant', () => {
+    const updated = source([...ACTIONS, { type: 'new_registered_action', description: '', paramsSchema: {} }]);
+    expect(buildCatalog(updated).map(s => s.name)).not.toContain('new_registered_action');
+    expect(buildCatalog(updated, [])).toEqual([]);
+    expect(buildCatalog(updated, ['knowledge_search', 'knowledge_search'])).toHaveLength(1);
+  });
+  it('keeps control flow out of the tool loop and requires explicit opt-in for PPC and image charges', () => {
+    const names = ['ppc_autopilot_tick', 'image_generate', 'call_workflow', 'wait_event'];
+    const registry = source(names.map(type => ({ type, description: '', paramsSchema: {} })));
+    expect(buildCatalog(registry, names)).toEqual([]);
+    expect(buildCatalog(registry, names, { allowDangerous: true }).map(s => s.name)).toEqual(['ppc_autopilot_tick', 'image_generate']);
+  });
   it('dangerous tool blocked even if whitelisted, unless allowDangerous', () => {
     expect(buildCatalog(source(ACTIONS), ['email_send'])).toEqual([]);
     const allowed = buildCatalog(source(ACTIONS), ['email_send'], { allowDangerous: true });

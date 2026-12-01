@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { toast } from '@/components/ui/toast';
+import { ResourceHeader } from '@/components/marketing-chrome';
 
 /**
  * Public Help Center index.
@@ -36,32 +37,7 @@ interface HelpIndex {
 }
 
 function PublicNav() {
-  return (
-    <nav className="border-b border-cream-400/60 bg-cream-100/95 backdrop-blur sticky top-0 z-10">
-      <div className="max-w-5xl mx-auto px-6 py-4 flex items-center justify-between">
-        <Link href="/" className="font-serif text-xl text-ink-900">
-          Neptune.AI
-        </Link>
-        <div className="flex items-center gap-1 text-sm">
-          <Link href="/help" className="px-3 py-1.5 text-ink-900 font-medium">
-            Help
-          </Link>
-          <Link href="/status" className="px-3 py-1.5 text-ink-600 hover:text-ink-900">
-            Status
-          </Link>
-          <Link href="/changelog" className="px-3 py-1.5 text-ink-600 hover:text-ink-900">
-            Changelog
-          </Link>
-          <Link
-            href="/login"
-            className="ml-2 px-4 py-1.5 bg-claude-orange text-white rounded-md hover:opacity-90 transition-opacity"
-          >
-            登录
-          </Link>
-        </div>
-      </div>
-    </nav>
-  );
+  return <ResourceHeader active="help" />;
 }
 
 function HelpIndexInner() {
@@ -105,13 +81,13 @@ function HelpIndexInner() {
   })();
 
   return (
-    <main className="min-h-screen bg-cream-100 text-ink-900">
+    <main className="min-h-screen bg-cream-200 text-ink-900">
       <PublicNav />
       <section className="max-w-5xl mx-auto px-6 pt-16 pb-12">
         <div className="text-[10px] uppercase tracking-eyebrow text-claude-orange font-medium">
           Help Center
         </div>
-        <h1 className="font-serif text-4xl mt-2">如何使用 Neptune.AI</h1>
+        <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl mt-3">如何使用 Neptune.AI</h1>
         <p className="text-ink-600 mt-3 max-w-2xl">
           从注册到 Amazon 接入，从积分计费到故障排查 —— 我们把最常被问到的
           {data ? ` ${data.total} ` : ' '}
@@ -124,7 +100,7 @@ function HelpIndexInner() {
             onChange={(e) => setQ(e.target.value)}
             placeholder="搜索文档..."
             aria-label="搜索帮助文档"
-            className="w-full px-4 py-3 bg-white border border-cream-400 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-claude-orange/40"
+            className="material-inset w-full px-4 py-3.5 bg-white border border-cream-300 rounded-[16px] text-sm focus:outline-none focus:ring-2 focus:ring-ink-900/10"
           />
         </div>
       </section>
@@ -150,7 +126,7 @@ function HelpIndexInner() {
           <div className="space-y-10">
             {filtered.map((group) => (
               <div key={group.key}>
-                <h2 className="font-serif text-xl text-ink-900 mb-4 flex items-baseline gap-2">
+                <h2 className="text-lg font-semibold text-ink-900 mb-4 flex items-baseline gap-2">
                   {group.label.zh}
                   <span className="text-[11px] text-ink-400 font-sans">
                     {group.items.length} 篇
@@ -162,12 +138,12 @@ function HelpIndexInner() {
                       key={a.slug}
                       href={`/help/${a.slug}`}
                       prefetch
-                      className="group p-5 bg-white border border-cream-400/70 rounded-xl shadow-soft hover:border-claude-orange/40 hover:shadow-md transition-all"
+                      className="material-card group p-6 bg-white rounded-[22px] shadow-soft hover:shadow-lift transition-shadow"
                     >
                       <div className="text-[10px] uppercase tracking-eyebrow text-ink-400">
                         {a.updatedAt}
                       </div>
-                      <h3 className="font-serif text-lg text-ink-900 mt-1 group-hover:text-claude-orange transition-colors">
+                      <h3 className="text-base font-semibold text-ink-900 mt-2 group-hover:text-ink-600 transition-colors">
                         {a.title}
                       </h3>
                       <p className="text-sm text-ink-600 mt-2 line-clamp-2">{a.summary}</p>

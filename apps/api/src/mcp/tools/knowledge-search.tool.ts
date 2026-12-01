@@ -5,6 +5,8 @@ import { HydeRerankService } from '../../modules/rag/hyde-rerank.service';
 import { CragService } from '../../modules/rag/crag.service';
 import { RetrievalRouterService } from '../../modules/rag/retrieval-router.service';
 import { MultiQueryService } from '../../modules/rag/multi-query.service';
+import { abortable } from '../../common/abortable';
+import { retrievalContext, validateKnowledgeTags, validateRetrievalQuery } from '../../modules/rag/retrieval-context';
 
 @Injectable()
 export class KnowledgeSearchTool implements MCPTool {
@@ -29,13 +31,12 @@ export class KnowledgeSearchTool implements MCPTool {
     avgDurationSec: 0.3,
     preferredTier: 'haiku',
     complexity: 'low',
-    cache: { ttlSeconds: 600 },
     input_schema: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: '检索文本（自然语言问句即可）' },
+        query: { type: 'string', minLength: 1, maxLength: 4000, description: '检索文本（自然语言问句即可）' },
         top_k: { type: 'integer', minimum: 1, maximum: 10, description: '返回数量，默认 5' },
-        tags: { type: 'array', items: { type: 'string' }, description: '可选：限定在带这些 tag 的文档里查' },
+        tags: { type: 'array', maxItems: 32, items: { type: 'string', minLength: 1, maxLength: 64 }, description: '可选：限定在带这些 tag 的文档里查' },
         corrective: { type: 'boolean', description: '启用 CRAG：检索质量差时自动 query rewrite 重试。慢但召回质量更高，适合复杂查询。' },
         auto: { type: 'boolean', description: '自动路由：让分类器决定走 none/naive/hyde/crag 哪种策略。覆盖 corrective 选项。推荐默认 true。' },
         multi_query: { type: 'boolean', description: '启用 multi-query fan-out: 同时搜原 query + 3 个 LLM-生成的变体，RRF 融合。召回 recall +10~15%，适合知识库内容多样的场景。' },
@@ -45,27 +46,37 @@ export class KnowledgeSearchTool implements MCPTool {
   };
 
   async execute(input: any, ctx: MCPToolContext): Promise<MCPToolResult> {
+    ctx.signal?.throwIfAborted();
+    validateRetrievalQuery(input.query);
+    validateKnowledgeTags(input.tags);
+    const execution = retrievalContext({ tenantId: ctx.tenantId, userId: ctx.userId, connectionId: ctx.modelConnectionId, modelId: ctx.modelId, signal: ctx.signal });
     const topK = input.top_k ?? 5;
     let mode: string;
     let results;
     let confidence: 'high' | 'medium' | 'low' | undefined;
     let rewrites: string[] | undefined;
 
-    if (input.multi_query && this.multi) {
+    // Uploaded/deleted documents must be visible immediately. A tenant/input
+    // result cache cannot represent this mutable index. Check it before models.
+    const indexed = await this.rag.hasIndexedContent(ctx.tenantId, input.tags, ctx.signal);
+    ctx.signal?.throwIfAborted();
+    if (!indexed) {
+      results = [];
+      mode = 'empty_index';
+    } else if (input.multi_query && this.multi) {
       // Multi-query fan-out + RRF fusion
-      const out = await this.multi.retrieveMultiQuery({ tenantId: ctx.tenantId, query: input.query, tags: input.tags, topK });
+      const out = await abortable(() => this.multi!.retrieveMultiQuery({ ...execution, query: input.query, tags: input.tags, topK }), ctx.signal);
       results = out.results;
       mode = `multi_query(${out.method},n=${out.queriesUsed.length})`;
       rewrites = out.queriesUsed.slice(1); // 除原 query 之外的 variants
     } else if (input.auto && this.router) {
       // 自适应路由 —— Haiku 分类器决定策略 + FeatureFlag gating
-      const out = await this.router.retrieveAdaptive({
-        tenantId: ctx.tenantId,
-        userId: ctx.userId,
+      const out = await abortable(() => this.router!.retrieveAdaptive({
+        ...execution,
         query: input.query,
         tags: input.tags,
         topK,
-      });
+      }), ctx.signal);
       results = out.results;
       mode = out.gated
         ? `auto:${out.classifiedAs}→${out.strategy}(gated)`
@@ -73,20 +84,21 @@ export class KnowledgeSearchTool implements MCPTool {
       confidence = out.confidence;
     } else if (input.corrective && this.crag) {
       // CRAG: query rewrite + 多次 retrieve merge
-      const out = await this.crag.retrieve({ tenantId: ctx.tenantId, query: input.query, tags: input.tags, topK });
+      const out = await abortable(() => this.crag!.retrieve({ ...execution, query: input.query, tags: input.tags, topK }), ctx.signal);
       results = out.results;
       mode = out.corrective ? `crag(${out.judgeVerdict})` : `hyde+rerank(${out.judgeVerdict})`;
       confidence = out.confidence;
       rewrites = out.rewrites;
     } else if (this.hyde) {
-      const hydeOut = await this.hyde.retrieveHydeRerank({ tenantId: ctx.tenantId, query: input.query, tags: input.tags, topK });
+      const hydeOut = await abortable(() => this.hyde!.retrieveHydeRerank({ ...execution, query: input.query, tags: input.tags, topK }), ctx.signal);
       results = hydeOut.results;
       mode = hydeOut.rerankUsed ? 'hyde+rerank' : hydeOut.hydeUsed ? 'hyde+cosine' : 'cosine';
     } else {
-      results = await this.rag.retrieve({ tenantId: ctx.tenantId, query: input.query, tags: input.tags, topK });
+      results = await abortable(() => this.rag.retrieve({ ...execution, query: input.query, tags: input.tags, topK }), ctx.signal);
       mode = 'cosine';
     }
 
+    ctx.signal?.throwIfAborted();
     // Knowledge base retrieval is over real tenant-uploaded docs. Results are
     // verbatim text. Map the retriever's high/medium/low confidence to a
     // numeric value the LLM protocol can read.

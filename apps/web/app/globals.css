@@ -1,34 +1,8 @@
+@import './themes.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
-
-:root {
-  --bg: 250 249 245;        /* cream-100 */
-  --bg-elev: 255 255 255;
-  --fg: 31 30 29;            /* ink-900 */
-  --fg-muted: 107 104 98;    /* ink-500 */
-  --accent: 204 120 92;      /* claude-500 */
-  --border: 229 224 213;     /* cream-400 */
-  color-scheme: light;
-}
-
-/* Dark mode: depth-shifted neutrals so the warm "paper" feel survives;
-   accent stays claude-orange. Applied via data-theme="dark" on <html>. */
-:root[data-theme='dark'] {
-  --bg: 22 21 20;            /* deeper than ink-900 for true black base */
-  --bg-elev: 38 36 33;       /* surface card */
-  --fg: 245 240 230;         /* cream-50 */
-  --fg-muted: 168 161 148;   /* warm gray */
-  --accent: 232 145 110;     /* lifted claude-orange for contrast */
-  --border: 64 60 53;
-  color-scheme: dark;
-}
-
-:root[data-theme='dark'] body {
-  background-image:
-    radial-gradient(ellipse 70% 40% at 50% -10%, rgba(232, 145, 110, 0.08), transparent 70%),
-    radial-gradient(circle at 88% 92%, rgba(245, 240, 230, 0.025), transparent 55%);
-}
 
 html {
   text-rendering: optimizeLegibility;
@@ -39,32 +13,28 @@ html {
 html, body {
   background: rgb(var(--bg));
   color: rgb(var(--fg));
-  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   font-feature-settings: "ss01", "cv11", "kern", "liga";
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 body {
-  /* 给整站加一层极淡的"纸面"光感:顶部暖光 + 角落微染。不影响内容可读性。 */
-  background-image:
-    radial-gradient(ellipse 70% 40% at 50% -10%, rgba(204, 120, 92, 0.06), transparent 70%),
-    radial-gradient(circle at 88% 92%, rgba(31, 30, 29, 0.025), transparent 55%);
-  background-attachment: fixed;
+  background-image: none;
 }
 
 h1, h2, h3 {
-  font-family: "Source Serif Pro", ui-serif, Georgia, Cambria, "Times New Roman", serif;
-  letter-spacing: -0.015em;
+  font-family: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
 }
 
-/* 数字用衬线行内时,启用表格数字 + 老式数码,排版更精致 */
 .font-serif {
-  font-feature-settings: "kern", "liga", "onum" 1, "lnum" 0;
+  font-feature-settings: "kern", "liga", "tnum" 1;
 }
 
 button, a, input, textarea, select {
-  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease, transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 /* 链接基线下划线偏移,印刷质感(只影响有 underline 类的链接,不影响 nav) */
@@ -73,32 +43,332 @@ a:where(.underline, [class*="underline"]) {
   text-decoration-thickness: from-font;
 }
 
-/* 统一 focus-visible:橙色半透明环,比浏览器默认蓝框考究。键盘聚焦才显示。 */
+/* A distinct lavender focus ring remains visible on white and tinted surfaces. */
 :where(button, a, input, textarea, select, [tabindex]):focus-visible {
   outline: none;
-  box-shadow: 0 0 0 3px rgba(204, 120, 92, 0.22);
-  border-radius: 6px;
+  outline: 2px solid rgb(var(--accent));
+  outline-offset: 3px;
 }
 
 ::selection {
-  background: rgba(204, 120, 92, 0.22);
+  background: rgb(var(--claude-200));
   color: rgb(var(--fg));
 }
 
 /* 自定义滚动条:细、墨色、悬停加深 —— 比默认灰条精致 */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(31, 30, 29, 0.18) transparent;
+  scrollbar-color: rgb(var(--fg-muted) / 0.28) transparent;
 }
 *::-webkit-scrollbar { width: 10px; height: 10px; }
 *::-webkit-scrollbar-track { background: transparent; }
 *::-webkit-scrollbar-thumb {
-  background: rgba(31, 30, 29, 0.16);
+  background: rgb(var(--fg-muted) / 0.22);
   border-radius: 8px;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
-*::-webkit-scrollbar-thumb:hover { background: rgba(31, 30, 29, 0.32); background-clip: padding-box; }
+*::-webkit-scrollbar-thumb:hover { background: rgb(var(--fg-muted) / 0.4); background-clip: padding-box; }
+
+@layer base {
+  /* Legacy business screens share the same surface baseline as new components. */
+  .app-content :where(.bg-white.border.rounded-xl, .bg-white.border.rounded-2xl, .bg-white.border.rounded-3xl) {
+    box-shadow: var(--shadow-material);
+  }
+  .app-content :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']), select, textarea) {
+    accent-color: rgb(var(--accent));
+  }
+  :where(input[type='checkbox'], input[type='radio'], input[type='range']) { accent-color: rgb(var(--accent)); }
+}
+
+@layer components {
+  /* Public landing page surfaces. The palette inherits the active workspace
+     theme so the marketing shell stays coherent in light, paper and dark mode. */
+  .landing-page {
+    position: relative;
+    background:
+      radial-gradient(circle at 12% 0%, rgb(var(--claude-200) / 0.26), transparent 32%),
+      radial-gradient(circle at 92% 22%, rgb(var(--pastel-mint) / 0.34), transparent 28%),
+      linear-gradient(180deg, rgb(var(--cream-200)), rgb(var(--cream-100)) 72%);
+  }
+  .landing-page::before {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    content: '';
+    opacity: 0.34;
+    background-image: radial-gradient(rgb(var(--ink-900) / 0.12) 0.7px, transparent 0.7px);
+    background-size: 18px 18px;
+    mask-image: linear-gradient(to bottom, black, transparent 56%);
+  }
+  .landing-hero {
+    isolation: isolate;
+    box-shadow: var(--shadow-card);
+    background:
+      linear-gradient(135deg, rgb(var(--bg-elev) / 0.98), rgb(var(--claude-50) / 0.78) 56%, rgb(var(--pastel-mint) / 0.34));
+  }
+  .landing-hero-grid {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.42;
+    background-image: linear-gradient(rgb(var(--ink-900) / 0.045) 1px, transparent 1px), linear-gradient(90deg, rgb(var(--ink-900) / 0.045) 1px, transparent 1px);
+    background-size: 38px 38px;
+    mask-image: linear-gradient(90deg, black 0%, transparent 72%);
+  }
+  .landing-hero-orb {
+    position: absolute;
+    pointer-events: none;
+    border-radius: 999px;
+    filter: blur(4px);
+    opacity: 0.55;
+    animation: landingFloat 9s ease-in-out infinite;
+  }
+  .landing-hero-orb-a {
+    top: -110px;
+    right: 34%;
+    width: 260px;
+    height: 260px;
+    background: rgb(var(--claude-300) / 0.22);
+  }
+  .landing-hero-orb-b {
+    right: -90px;
+    bottom: -125px;
+    width: 300px;
+    height: 300px;
+    background: rgb(var(--pastel-mint) / 0.3);
+    animation-delay: -3.5s;
+  }
+  .landing-kicker {
+    border: 1px solid rgb(var(--edge) / 0.7);
+    background: rgb(var(--bg-elev) / 0.72);
+    box-shadow: var(--shadow-soft);
+  }
+  .landing-title-mark {
+    background: linear-gradient(90deg, rgb(var(--pastel-lavender) / 0.95), rgb(var(--pastel-mint) / 0.72));
+    transform: rotate(-1.5deg);
+  }
+  .landing-live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: rgb(var(--emerald-text));
+    box-shadow: 0 0 0 4px rgb(var(--emerald-text) / 0.12);
+  }
+  .landing-stage {
+    filter: drop-shadow(0 24px 30px rgb(47 34 68 / 0.15));
+  }
+  .landing-stat-card {
+    border: 1px solid rgb(var(--edge) / 0.56);
+    box-shadow: var(--shadow-tone);
+    transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 180ms ease;
+  }
+  .landing-stat-card:hover {
+    transform: translateY(-3px);
+    box-shadow: var(--shadow-lift);
+  }
+  .landing-platform-row {
+    border-top: 1px solid rgb(var(--border) / 0.65);
+    padding-top: 20px;
+  }
+  @keyframes landingFloat {
+    0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+    50% { transform: translate3d(0, 10px, 0) scale(1.04); }
+  }
+  .material-card {
+    border-radius: 20px;
+    background-color: rgb(var(--bg-elev));
+    box-shadow: var(--shadow-material);
+    border-color: rgb(var(--edge) / 0.75);
+  }
+  .material-inset {
+    background-color: var(--control);
+    box-shadow: var(--shadow-inset);
+  }
+  .material-button {
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.13), 0 3px 5px -3px rgba(35,33,38,0.28);
+  }
+  .material-card.tone-lavender, .tone-lavender { background-color: var(--lavender); }
+  .material-card.tone-butter, .tone-butter { background-color: var(--butter); }
+  .material-card.tone-mint, .tone-mint { background-color: var(--mint); }
+  .material-card.tone-peach, .tone-peach { background-color: var(--peach); }
+  .material-card.tone-lavender, .material-card.tone-butter, .material-card.tone-mint, .material-card.tone-peach {
+    border-color: rgb(var(--edge) / 0.5);
+    --shadow-material: var(--shadow-tone);
+  }
+  .workbench-frame { height: 100dvh; padding: 18px; background: var(--desk); }
+  .workbench-shell {
+    display: flex; height: 100%; min-height: 0; overflow: hidden;
+    border-radius: 30px; background: var(--shell);
+    box-shadow: var(--shadow-shell);
+    border: 1px solid rgb(var(--edge) / 0.35);
+  }
+  .workbench-sidebar { background: var(--shell); }
+  .workbench-main {
+    display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0;
+    margin: 8px 8px 8px 0; overflow: hidden; border-radius: 24px; background: rgb(var(--bg-elev));
+    box-shadow: 0 0 0 1px rgb(var(--edge) / 0.35), var(--shadow-soft);
+  }
+  .workbench-topbar { min-height: 56px; border-bottom: 1px solid rgb(var(--border) / 0.65); }
+  .workbench-logo { border-radius: 13px; box-shadow: inset 0 1px 0 rgba(255,255,255,0.2), 0 3px 6px -3px rgba(35,33,38,0.22); }
+  .workbench-nav-item { border-radius: 999px; }
+  .workbench-nav-item[aria-current='page'] { box-shadow: var(--shadow-soft); }
+  .app-content { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .app-content table { font-variant-numeric: tabular-nums; }
+  .app-content thead { background-color: rgb(var(--cream-100)); }
+  .app-content th { font-weight: 500; }
+  .app-content tbody tr { border-color: rgb(var(--border) / 0.65); }
+
+  /* The product preview should read as a running workspace rather than a static screenshot. */
+  .hero-mockup-shell { isolation: isolate; }
+  .hero-mockup-shell::before {
+    position: absolute;
+    inset: 8% 4% -2%;
+    z-index: -1;
+    border-radius: 30px;
+    content: '';
+    background: linear-gradient(120deg, rgb(var(--pastel-lavender) / 0.28), rgb(var(--pastel-mint) / 0.18));
+    filter: blur(28px);
+    opacity: 0.72;
+  }
+  .hero-mockup-window { position: relative; }
+  .hero-window-sweep {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    pointer-events: none;
+    background: linear-gradient(105deg, transparent 35%, rgb(255 255 255 / 0.16) 48%, transparent 61%);
+    transform: translateX(-115%);
+    animation: heroWindowSweep 7.2s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+    will-change: transform;
+  }
+  .hero-float-card { will-change: translate; }
+  .hero-float-card-a { animation: heroFloatA 8.6s ease-in-out -1.2s infinite; }
+  .hero-float-card-b { animation: heroFloatB 9.8s ease-in-out -4.4s infinite; }
+  .hero-live-ping,
+  .hero-live-dot {
+    animation: heroLivePulse 2.4s ease-out infinite;
+  }
+  .hero-live-badge { box-shadow: 0 0 0 0 rgb(var(--emerald-text) / 0.08); }
+  .hero-tool-chip {
+    position: relative;
+    transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 180ms ease, background-color 180ms ease;
+  }
+  .hero-tool-chip-active {
+    background-color: rgb(var(--pastel-mint) / 0.92);
+    box-shadow: 0 0 0 1px rgb(var(--emerald-text) / 0.12), 0 4px 12px rgb(var(--emerald-text) / 0.12);
+    transform: translateY(-1px);
+  }
+  .hero-tool-chip-active::after {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    content: '';
+    border: 1px solid rgb(var(--emerald-text) / 0.2);
+    animation: heroChipPulse 1.9s ease-out infinite;
+  }
+  .hero-tool-check { opacity: 0.72; }
+  .hero-result-card { isolation: isolate; }
+  .hero-result-sweep {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 34%;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.34), transparent);
+    transform: translateX(-150%);
+    animation: heroResultSweep 4.8s ease-in-out 1.3s infinite;
+    will-change: transform, opacity;
+  }
+  .hero-signal-bars { opacity: 0.82; }
+  .hero-signal-bars span {
+    display: block;
+    width: 2px;
+    border-radius: 999px;
+    background: rgb(var(--emerald-text) / 0.72);
+    animation: heroSignal 1.2s ease-in-out infinite;
+  }
+  .hero-signal-bars span:nth-child(1) { height: 5px; animation-delay: -0.3s; }
+  .hero-signal-bars span:nth-child(2) { height: 9px; animation-delay: -0.1s; }
+  .hero-signal-bars span:nth-child(3) { height: 7px; animation-delay: -0.5s; }
+  .hero-signal-bars span:nth-child(4) { height: 11px; animation-delay: -0.7s; }
+  .hero-runline { min-height: 14px; }
+  .hero-runline-track {
+    position: relative;
+    height: 3px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: rgb(var(--border) / 0.7);
+  }
+  .hero-runline-track span {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 42%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, rgb(var(--pastel-lavender)), rgb(var(--emerald-text) / 0.62));
+    transform-origin: left center;
+    animation: heroRunline 1.9s ease-in-out infinite;
+  }
+  .hero-input-caret { animation: heroCaret 1.2s steps(1, end) infinite; }
+  @keyframes heroWindowSweep {
+    0%, 46% { transform: translateX(-115%); opacity: 0; }
+    54% { opacity: 0.7; }
+    68%, 100% { transform: translateX(330%); opacity: 0; }
+  }
+  @keyframes heroFloatA {
+    0%, 100% { translate: 0 0; }
+    50% { translate: 0 -4px; }
+  }
+  @keyframes heroFloatB {
+    0%, 100% { translate: 0 0; }
+    50% { translate: 0 4px; }
+  }
+  @keyframes heroLivePulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgb(var(--emerald-text) / 0.06); opacity: 0.9; }
+    45% { box-shadow: 0 0 0 4px rgb(var(--emerald-text) / 0.1); opacity: 1; }
+  }
+  @keyframes heroChipPulse {
+    0%, 100% { opacity: 0; transform: scale(0.96); }
+    28% { opacity: 1; transform: scale(1); }
+  }
+  @keyframes heroResultSweep {
+    0%, 25% { transform: translateX(-150%); opacity: 0; }
+    42% { opacity: 1; }
+    68%, 100% { transform: translateX(420%); opacity: 0; }
+  }
+  @keyframes heroSignal {
+    0%, 100% { opacity: 0.35; transform: scaleY(0.72); }
+    50% { opacity: 1; transform: scaleY(1.08); }
+  }
+  @keyframes heroRunline {
+    0%, 100% { width: 30%; opacity: 0.58; }
+    50% { width: 76%; opacity: 1; }
+  }
+  @keyframes heroCaret {
+    0%, 45% { opacity: 1; }
+    46%, 100% { opacity: 0; }
+  }
+}
+
+@media (max-width: 1023px) {
+  .landing-stage { filter: drop-shadow(0 18px 22px rgb(47 34 68 / 0.12)); }
+}
+
+@media (max-width: 1023px) {
+  .workbench-frame { padding: 0; background: var(--shell); }
+  .workbench-shell { border: 0; border-radius: 0; box-shadow: none; padding-top: 56px; }
+  .workbench-main { margin: 6px; border-radius: 22px 22px 0 0; }
+  .workbench-topbar { min-height: 44px; }
+  .workbench-sidebar { border-radius: 0 26px 26px 0; }
+}
+
+@media print {
+  .workbench-frame { height: auto; padding: 0; background: white; }
+  .workbench-shell, .workbench-main, .app-content { display: block; height: auto; overflow: visible; box-shadow: none; }
+  .workbench-sidebar, .workbench-topbar { display: none; }
+}
 
 /* 推荐轮播淡入 —— key 变化时容器重挂载触发此动画 */
 @keyframes tsmFade {
@@ -122,12 +392,15 @@ a:where(.underline, [class*="underline"]) {
   animation-fill-mode: forwards;
 }
 @media (prefers-reduced-motion: reduce) {
-  .tsm-progress { animation: none; transform: scaleX(1); }
+  .tsm-progress, .landing-hero-orb,
+  .hero-window-sweep, .hero-float-card-a, .hero-float-card-b, .hero-live-ping, .hero-live-dot,
+  .hero-tool-chip-active::after, .hero-result-sweep, .hero-signal-bars span, .hero-runline-track span,
+  .hero-input-caret { animation: none !important; }
 }
 
 /* skeleton/loading shimmer —— 给 .shimmer-fx 类用 */
 .shimmer-fx {
-  background: linear-gradient(90deg, transparent, rgba(31, 30, 29, 0.05), transparent);
+  background: linear-gradient(90deg, transparent, rgb(var(--fg) / 0.05), transparent);
   background-size: 200% 100%;
   animation: shimmer 1.6s linear infinite;
 }

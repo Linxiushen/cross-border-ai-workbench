@@ -142,7 +142,7 @@ function WatchlistInner() {
           Opportunity Finder · Watchlist
         </div>
         <div className="flex items-baseline justify-between gap-4 flex-wrap">
-          <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">
+          <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">
             选品观察清单
           </h1>
           <Link
@@ -171,6 +171,7 @@ function WatchlistInner() {
         <div className="relative w-full lg:w-80">
           <input
             type="search"
+            aria-label="搜索 Niche 名称或标签"
             placeholder="搜索 niche 名 / 标签…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}

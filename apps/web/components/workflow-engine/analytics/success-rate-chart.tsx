@@ -47,24 +47,25 @@ export function SuccessRateChart({
       <div style={{ height }} className="mt-3">
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={series} margin={{ top: 10, right: 20, left: 0, bottom: 0 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#EFE6D9" />
-            <XAxis dataKey="bucketShort" tick={{ fontSize: 11, fill: '#7A6E5D' }} />
+            <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--border))" />
+            <XAxis dataKey="bucketShort" tick={{ fontSize: 11, fill: 'rgb(var(--fg-muted))' }} />
             <YAxis
               yAxisId="left"
-              tick={{ fontSize: 11, fill: '#7A6E5D' }}
+              tick={{ fontSize: 11, fill: 'rgb(var(--fg-muted))' }}
               domain={[0, 100]}
               tickFormatter={(v) => `${v}%`}
             />
             <YAxis
               yAxisId="right"
               orientation="right"
-              tick={{ fontSize: 11, fill: '#7A6E5D' }}
+              tick={{ fontSize: 11, fill: 'rgb(var(--fg-muted))' }}
               allowDecimals={false}
             />
             <Tooltip
               contentStyle={{
-                backgroundColor: 'white',
-                border: '1px solid #EFE6D9',
+                backgroundColor: 'rgb(var(--bg-elev))',
+                color: 'rgb(var(--fg))',
+                border: '1px solid rgb(var(--border))',
                 borderRadius: 8,
                 fontSize: 12,
               }}

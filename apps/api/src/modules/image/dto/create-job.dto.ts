@@ -1,4 +1,4 @@
-import { IsIn, IsInt, IsObject, IsOptional, IsString, Min } from 'class-validator';
+import { IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
 import { FeatureCode } from '../providers/image-provider.interface';
 
 const FEATURE_CODES: FeatureCode[] = [
@@ -10,6 +10,9 @@ const FEATURE_CODES: FeatureCode[] = [
 ];
 
 export class CreateImageJobDto {
+  @IsOptional()
+  @IsUUID()
+  taskId?: string;
   @IsString()
   @IsIn(FEATURE_CODES)
   featureCode!: FeatureCode;
@@ -24,5 +27,6 @@ export class CreateImageJobDto {
   @IsOptional()
   @IsInt()
   @Min(1)
+  @Max(12)
   count?: number;
 }

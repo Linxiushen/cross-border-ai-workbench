@@ -61,7 +61,7 @@ export class GuardrailController {
       isDefault?: boolean;
     },
   ) {
-    return this.svc.createPolicy({ tenantId: user.tenantId, ...body });
+    return this.svc.createPolicy({ name: body.name, description: body.description, guards: body.guards, bannedPhrases: body.bannedPhrases, competitorNames: body.competitorNames, isDefault: body.isDefault, tenantId: user.tenantId });
   }
 
   @Patch('policies/:id')

@@ -18,6 +18,8 @@ import {
   CreateDraftDto,
   GenerateCopyDto,
   ListDraftsQueryDto,
+  FinalizeDraftDto,
+  SaveDraftVersionDto,
 } from './dto/listing-studio.dto';
 
 /**
@@ -75,11 +77,31 @@ export class ListingStudioController {
   }
 
   @Post('drafts/:id/publish')
-  @ApiOperation({ summary: '将最新 version 标记为已发布（后续可串 publish 模块自动上架）' })
+  @ApiOperation({ summary: '旧发布入口：明确拒绝未实现的外部上架，请使用内容定稿入口' })
   publish(
     @CurrentUser() user: AuthUser,
     @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     return this.studio.publishDraft(user.tenantId, user.userId, id);
+  }
+
+  @Post('drafts/:id/versions')
+  @ApiOperation({ summary: '保存编辑为新版本，并要求重新审计' })
+  saveVersion(
+    @CurrentUser() user: AuthUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: SaveDraftVersionDto,
+  ) {
+    return this.studio.saveDraftVersion(user.tenantId, user.userId, id, dto);
+  }
+
+  @Post('drafts/:id/finalize')
+  @ApiOperation({ summary: '定稿已审计的本地版本；不调用店铺 API，不代表外部上架' })
+  finalize(
+    @CurrentUser() user: AuthUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: FinalizeDraftDto,
+  ) {
+    return this.studio.finalizeDraft(user.tenantId, user.userId, id, dto);
   }
 }

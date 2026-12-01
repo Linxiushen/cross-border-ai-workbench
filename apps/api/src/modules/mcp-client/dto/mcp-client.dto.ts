@@ -1,13 +1,13 @@
-import { IsBoolean, IsIn, IsOptional, IsString, IsUrl, MaxLength } from 'class-validator';
+import { IsBoolean, IsIn, IsOptional, IsString, IsUrl, MaxLength, MinLength } from 'class-validator';
 
 export class CreateMcpServerDto {
-  @IsString() @MaxLength(60)
+  @IsString() @MinLength(1) @MaxLength(60)
   name!: string;
 
   @IsUrl({ require_tld: false, protocols: ['http', 'https'] })
   url!: string;
 
-  @IsOptional() @IsIn(['streamable_http', 'sse'])
+  @IsOptional() @IsIn(['streamable_http'])
   transport?: string;
 
   @IsOptional() @IsString() @MaxLength(2000)
@@ -18,13 +18,13 @@ export class CreateMcpServerDto {
 }
 
 export class UpdateMcpServerDto {
-  @IsOptional() @IsString() @MaxLength(60)
+  @IsOptional() @IsString() @MinLength(1) @MaxLength(60)
   name?: string;
 
   @IsOptional() @IsUrl({ require_tld: false, protocols: ['http', 'https'] })
   url?: string;
 
-  @IsOptional() @IsIn(['streamable_http', 'sse'])
+  @IsOptional() @IsIn(['streamable_http'])
   transport?: string;
 
   @IsOptional() @IsString() @MaxLength(2000)

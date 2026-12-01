@@ -4,6 +4,7 @@ import type {
   CreateImageJobResponse,
   ImageJobDetail,
 } from '@linkfox/shared';
+import { createAgentDeltaBatcher, createSseParser, type AgentStreamEvent } from './agent-stream';
 
 const API_BASE = '/api/v1';
 // SSE 流式专用 base：dev 下绕过 Next 的 rewrite 代理直连后端，否则 Next dev 代理会把
@@ -15,14 +16,92 @@ const STREAM_BASE =
     : API_BASE;
 const ACCESS_KEY = 'neptune.access_token';
 const REFRESH_KEY = 'neptune.refresh_token';
+export const AUTH_CHANGE_EVENT = 'neptune:auth-change';
+const API_REQUEST_TIMEOUT_MS = 5 * 60_000;
+const AUTH_REFRESH_TIMEOUT_MS = 15_000;
+const AGENT_STREAM_IDLE_TIMEOUT_MS = 60_000;
+
+function timeoutError(message: string) {
+  const error = new Error(message);
+  error.name = 'TimeoutError';
+  return error;
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  if (signal.reason !== undefined) return signal.reason;
+  const error = new Error('操作已取消');
+  error.name = 'AbortError';
+  return error;
+}
+
+function waitForSignal<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(abortReason(signal));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      signal.removeEventListener('abort', onAbort);
+      reject(abortReason(signal));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
+      (error) => { signal.removeEventListener('abort', onAbort); reject(error); },
+    );
+  });
+}
+
+function createTimedSignal(parent: AbortSignal | null | undefined, timeoutMs: number, message: string) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const forwardAbort = () => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    controller.abort(parent ? abortReason(parent) : undefined);
+  };
+  if (parent?.aborted) forwardAbort();
+  else {
+    parent?.addEventListener('abort', forwardAbort, { once: true });
+    timer = setTimeout(() => {
+      timer = undefined;
+      controller.abort(timeoutError(message));
+    }, timeoutMs);
+  }
+  return {
+    signal: controller.signal,
+    dispose() {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      parent?.removeEventListener('abort', forwardAbort);
+    },
+  };
+}
+
+function cancelResponseBody(response?: Response) {
+  if (!response?.body) return;
+  try { void response.body.cancel().catch(() => {}); } catch { /* body may already be locked or closed */ }
+}
+
+function fetchWithSignal(input: Parameters<typeof fetch>[0], init: RequestInit, signal: AbortSignal): Promise<Response> {
+  if (signal.aborted) return Promise.reject(abortReason(signal));
+  const pending = fetch(input, { ...init, signal });
+  // A mocked/non-compliant fetch may resolve after abort. Release that late body too.
+  void pending.then((response) => {
+    if (signal.aborted) cancelResponseBody(response);
+  }, () => {});
+  return waitForSignal(pending, signal);
+}
 
 export function setToken(access: string | null, refresh?: string | null) {
   if (typeof window === 'undefined') return;
+  const previousAccess = localStorage.getItem(ACCESS_KEY);
   if (access) localStorage.setItem(ACCESS_KEY, access);
   else localStorage.removeItem(ACCESS_KEY);
   if (refresh !== undefined) {
     if (refresh) localStorage.setItem(REFRESH_KEY, refresh);
     else localStorage.removeItem(REFRESH_KEY);
+  }
+  if (previousAccess !== (access || null) && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
   }
 }
 
@@ -54,51 +133,84 @@ export class ApiError extends Error {
 
 let refreshPromise: Promise<string | null> | null = null;
 
-async function tryRefresh(): Promise<string | null> {
+class AuthRefreshUnavailableError extends Error {
+  constructor(message = '登录状态暂时无法刷新，请稍后重试。') {
+    super(message);
+    this.name = 'AuthRefreshUnavailableError';
+  }
+}
+
+async function tryRefresh(callerSignal?: AbortSignal | null): Promise<string | null> {
+  if (callerSignal?.aborted) throw abortReason(callerSignal);
   const refresh = getRefresh();
   if (!refresh) return null;
-  if (refreshPromise) return refreshPromise;
-  refreshPromise = (async () => {
+  if (!refreshPromise) refreshPromise = (async () => {
+    const deadline = createTimedSignal(undefined, AUTH_REFRESH_TIMEOUT_MS, '登录状态刷新超时');
+    let response: Response | undefined;
     try {
-      const res = await fetch(`${API_BASE}/auth/refresh`, {
+      response = await fetchWithSignal(`${API_BASE}/auth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refreshToken: refresh }),
-      });
-      if (!res.ok) return null;
-      const data = await res.json();
+      }, deadline.signal);
+      if (response.status === 401 || response.status === 403) {
+        cancelResponseBody(response);
+        return null;
+      }
+      if (!response.ok) {
+        cancelResponseBody(response);
+        throw new AuthRefreshUnavailableError();
+      }
+      const data = await waitForSignal(response.json(), deadline.signal);
+      if (typeof data?.accessToken !== 'string' || !data.accessToken) throw new AuthRefreshUnavailableError();
       setToken(data.accessToken, data.refreshToken);
       return data.accessToken as string;
-    } catch {
-      return null;
+    } catch (error) {
+      cancelResponseBody(response);
+      if (error instanceof AuthRefreshUnavailableError) throw error;
+      if (deadline.signal.aborted && (deadline.signal.reason as { name?: string } | undefined)?.name === 'TimeoutError') {
+        throw new AuthRefreshUnavailableError('登录状态刷新超时，请稍后重试。');
+      }
+      throw new AuthRefreshUnavailableError();
     } finally {
+      deadline.dispose();
       refreshPromise = null;
     }
   })();
-  return refreshPromise;
+  return waitForSignal(refreshPromise, callerSignal);
 }
 
 export async function request<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
-  const token = getToken();
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...init.headers,
-    },
-  });
-  if (res.status === 401 && retry) {
-    const newToken = await tryRefresh();
-    if (newToken) return request<T>(path, init, false);
-    setToken(null, null);
+  const deadline = createTimedSignal(init.signal, API_REQUEST_TIMEOUT_MS, '请求超时，请稍后重试。');
+  try {
+    const token = getToken();
+    const res = await fetchWithSignal(`${API_BASE}${path}`, {
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...init.headers,
+      },
+    }, deadline.signal);
+    if (res.status === 401 && retry) {
+      cancelResponseBody(res);
+      const newToken = await tryRefresh(deadline.signal);
+      deadline.signal.throwIfAborted();
+      if (newToken) return await request<T>(path, { ...init, signal: deadline.signal }, false);
+      setToken(null, null);
+    }
+    if (!res.ok) {
+      let body: any = null;
+      try { body = await waitForSignal(res.json(), deadline.signal); }
+      catch {
+        if (deadline.signal.aborted) throw abortReason(deadline.signal);
+      }
+      throw new ApiError(res.status, body);
+    }
+    return await waitForSignal(res.json() as Promise<T>, deadline.signal);
+  } finally {
+    deadline.dispose();
   }
-  if (!res.ok) {
-    let body: any = null;
-    try { body = await res.json(); } catch {}
-    throw new ApiError(res.status, body);
-  }
-  return res.json() as Promise<T>;
 }
 
 export interface UploadIntent {
@@ -157,7 +269,7 @@ export const api = {
 
   listTools: () => request<{ tools: AgentTool[] }>('/agent/tools'),
 
-  listConversations: () => request<Array<{ id: string; title: string; lastMessageAt: string | null }>>('/agent/conversations'),
+  listConversations: (signal?: AbortSignal) => request<Array<{ id: string; title: string; lastMessageAt: string | null }>>('/agent/conversations', { signal }),
 
   deleteConversation: (id: string) =>
     request<{ deleted: boolean }>(`/agent/conversations/${id}`, { method: 'DELETE' }),
@@ -271,9 +383,10 @@ export const api = {
       `/agent/conversations/${conversationId}/fork`,
       { method: 'POST', body: JSON.stringify({ atMessageId, title }) },
     ),
-  listForks: (conversationId: string) =>
+  listForks: (conversationId: string, signal?: AbortSignal) =>
     request<Array<{ id: string; title: string | null; forkedAtMessageId: string | null; createdAt: string; lastMessageAt: string | null }>>(
       `/agent/conversations/${conversationId}/forks`,
+      { signal },
     ),
 
   // Feature flags
@@ -447,7 +560,8 @@ export const api = {
   },
 
   // ─── 外部 MCP server 连接（MCP 客户端）───
-  mcpServersList: () => request<McpServer[]>('/mcp-client/servers'),
+  mcpServersList: (signal?: AbortSignal) => request<McpServer[]>('/mcp-client/servers', { signal }),
+  mcpCatalog: (signal?: AbortSignal) => request<McpPreset[]>('/mcp-client/catalog', { signal }),
   mcpServersCreate: (body: McpServerInput) =>
     request<McpServer>('/mcp-client/servers', { method: 'POST', body: JSON.stringify(body) }),
   mcpServersUpdate: (id: string, body: Partial<McpServerInput>) =>
@@ -469,10 +583,10 @@ export const api = {
   sshHostsTest: (id: string) => request<{ ok: boolean; error?: string }>(`/ssh/hosts/${id}/test`, { method: 'POST' }),
 
   // ─── Skills 库 ───
-  skillsList: () => request<SkillSummary[]>('/skills'),
-  skillGet: (key: string) => request<SkillSummary>(`/skills/${key}`),
-  skillRun: (key: string, input: string) =>
-    request<SkillRunResult>(`/skills/${key}/run`, { method: 'POST', body: JSON.stringify({ input }) }),
+  skillsList: (signal?: AbortSignal) => request<SkillSummary[]>('/skills', { signal }),
+  skillGet: (key: string, signal?: AbortSignal) => request<SkillSummary>(`/skills/${encodeURIComponent(key)}`, { signal }),
+  skillRun: (key: string, input: string, options: { connectionId?: string; modelId?: string; profileId?: string } = {}, signal?: AbortSignal) =>
+    request<SkillRunResult>(`/skills/${encodeURIComponent(key)}/run`, { method: 'POST', body: JSON.stringify({ input, ...options }), signal }),
 };
 
 export interface SkillSummary {
@@ -485,6 +599,11 @@ export interface SkillSummary {
   status: 'reserved' | 'active';
   inputHint: string;
   hasTools: boolean;
+  instructions?: string;
+  tools?: string[];
+  sourceUrl?: string;
+  license?: string;
+  requirements?: string[];
 }
 export interface SkillRunResult {
   ran: boolean;
@@ -495,6 +614,8 @@ export interface SkillRunResult {
   toolCalls?: number;
   durationMs?: number;
   creditsCharged?: number;
+  conversationId?: string;
+  warnings?: string[];
 }
 
 export interface SshHostInput {
@@ -527,6 +648,17 @@ export interface McpServerInput {
   authHeader?: string;
   enabled?: boolean;
 }
+export interface McpPreset {
+  id: string;
+  name: string;
+  description: string;
+  url: string;
+  transport: 'streamable_http';
+  auth: { kind: 'none' | 'bearer'; required: boolean };
+  documentationUrl: string;
+  verifiedAt: string;
+  verification: 'documentation_only';
+}
 export interface McpServer {
   id: string;
   name: string;
@@ -537,7 +669,7 @@ export interface McpServer {
   status: string; // unknown | connected | error
   lastError: string | null;
   toolCount: number;
-  tools: Array<{ name: string; description?: string; inputSchema?: any }> | null;
+  tools: Array<{ name: string; description?: string; inputSchema?: any; annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean } }> | null;
   serverInfo: { name?: string; version?: string; protocolVersion?: string } | null;
   lastConnectedAt: string | null;
   createdAt: string;
@@ -671,58 +803,136 @@ export async function uploadFile(file: File): Promise<{ assetId: string; cdnUrl:
 
 /** 流式订阅 Agent SSE。返回一个 cancel 函数。 */
 export function streamAgentConverse(
-  body: { conversationId?: string; text: string; attachments?: Array<{ assetId: string; cdnUrl: string; mimeType: string }> },
+  body: { conversationId?: string; taskId?: string; connectionId?: string; modelId?: string; profileId?: string; skillKeys?: string[]; text: string; attachments?: Array<{ assetId: string; cdnUrl: string; mimeType: string }> },
   onEvent: (event: any) => void,
+  onSettled?: () => void,
 ): { cancel: () => void } {
   const ctrl = new AbortController();
-  const token = getToken();
+  const delivery = createAgentDeltaBatcher(onEvent);
+  let response: Response | undefined;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let readerCancellation: Promise<void> | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let cancelledByUser = false;
+  let idleTimedOut = false;
+  let terminalReceived = false;
+  let failureEmitted = false;
+
+  const cancelReader = () => {
+    if (readerCancellation) return readerCancellation;
+    try {
+      const cancellation = reader ? reader.cancel() : response?.body?.cancel();
+      if (cancellation) readerCancellation = cancellation.catch(() => {});
+    } catch { /* body may already be locked or closed */ }
+    return readerCancellation ?? Promise.resolve();
+  };
+  const clearIdleTimer = () => {
+    if (idleTimer !== undefined) clearTimeout(idleTimer);
+    idleTimer = undefined;
+  };
+  const armIdleTimer = () => {
+    clearIdleTimer();
+    if (cancelledByUser || terminalReceived) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = undefined;
+      if (cancelledByUser || terminalReceived) return;
+      idleTimedOut = true;
+      ctrl.abort(timeoutError('Agent 连接长时间无响应'));
+      void cancelReader();
+    }, AGENT_STREAM_IDLE_TIMEOUT_MS);
+  };
+  const fail = (message: string) => {
+    if (cancelledByUser || terminalReceived || failureEmitted) return;
+    failureEmitted = true;
+    terminalReceived = true;
+    delivery.push({ type: 'text_delta', delta: `⚠️ ${message}` });
+    delivery.push({ type: 'done' });
+  };
+
   (async () => {
     try {
-      const res = await fetch(`${STREAM_BASE}/agent/converse`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify(body),
-        signal: ctrl.signal,
-      });
-      if (!res.ok || !res.body) {
-        let detail = '';
-        try { detail = (await res.text()).slice(0, 200); } catch { /* ignore */ }
+      const send = async (token: string | null) => {
+        const result = await fetchWithSignal(`${STREAM_BASE}/agent/converse`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(body),
+        }, ctrl.signal);
+        armIdleTimer();
+        return result;
+      };
+      armIdleTimer();
+      response = await send(getToken());
+      // A 401 has not started a run; refresh once instead of making the user resend.
+      if (response.status === 401) {
+        cancelResponseBody(response);
+        const token = await tryRefresh(ctrl.signal);
+        ctrl.signal.throwIfAborted();
+        if (token) response = await send(token);
+        else setToken(null, null);
+      }
+      if (!response.ok || !response.body) {
+        cancelResponseBody(response);
         // 关键:必须发一条可见错误 + 终止事件('done'),否则前端的 busy 永远卡在"生成中…",
         // 用户既看不到错误、也发不了下一条(只能刷新页面)。
-        onEvent({ type: 'text_delta', delta: `⚠️ 请求失败 (HTTP ${res.status})${detail ? ' — ' + detail : ''}，请稍后重试。` });
-        onEvent({ type: 'done' });
+        fail(`请求失败 (HTTP ${response.status})，请稍后重试。`);
         return;
       }
-      const reader = res.body.getReader();
+      if (!response.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
+        cancelResponseBody(response);
+        fail('服务返回了无效的流式响应，请稍后重试。');
+        return;
+      }
+      reader = response.body.getReader();
       const decoder = new TextDecoder();
-      let buf = '';
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let idx;
-        while ((idx = buf.indexOf('\n\n')) >= 0) {
-          const chunk = buf.slice(0, idx);
-          buf = buf.slice(idx + 2);
-          for (const line of chunk.split('\n')) {
-            if (line.startsWith('data: ')) {
-              try { onEvent(JSON.parse(line.slice(6))); }
-              catch (err) { console.warn('[stream] dropped malformed SSE line:', line.slice(0, 200), err); }
-            }
-          }
+      const parser = createSseParser((data) => {
+        if (ctrl.signal.aborted || terminalReceived || data === '[DONE]') return;
+        let event: AgentStreamEvent;
+        try { event = JSON.parse(data); }
+        catch { console.warn('[stream] ignored malformed SSE event'); return; }
+        if (event && typeof event.type === 'string') {
+          if (event.type === 'done') terminalReceived = true;
+          delivery.push(event);
         }
+      });
+      while (!terminalReceived) {
+        const { done, value } = await reader.read();
+        ctrl.signal.throwIfAborted();
+        if (done) {
+          parser.push(decoder.decode());
+          parser.finish();
+          if (!terminalReceived) fail('连接提前结束，请重试。已收到的部分结果已保留。');
+          break;
+        }
+        armIdleTimer();
+        parser.push(decoder.decode(value, { stream: true }));
       }
     } catch (e: any) {
       // AbortError = 用户主动取消(取消按钮),UI 自己会收尾,不补事件。
       // 其它(网络断、流中途挂)必须发可见错误 + 'done' 解锁,否则卡死在"生成中…"。
-      if (e.name !== 'AbortError') {
-        onEvent({ type: 'text_delta', delta: `⚠️ 连接中断:${e.message}，请重试。` });
-        onEvent({ type: 'done' });
+      if (!cancelledByUser && !terminalReceived) {
+        if (idleTimedOut) fail('连接长时间无响应，请重试。');
+        else fail(`连接中断: ${e?.message || '未知错误'}，请重试。`);
       }
+    } finally {
+      clearIdleTimer();
+      delivery.flush();
+      delivery.cancel();
+      await cancelReader();
+      reader?.releaseLock();
+      try { onSettled?.(); } catch { /* consumer cleanup must not reject the stream task */ }
     }
   })();
-  return { cancel: () => ctrl.abort() };
+  return { cancel: () => {
+    if (cancelledByUser) return;
+    cancelledByUser = true;
+    clearIdleTimer();
+    delivery.flush();
+    delivery.cancel();
+    ctrl.abort();
+    void cancelReader();
+  } };
 }

@@ -348,7 +348,7 @@ function PpcAutopilotInner() {
           <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
             PPC Autopilot
           </div>
-          <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">PPC 自动驾驶</h1>
+          <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">PPC 自动驾驶</h1>
           <p className="text-ink-500 mt-2 text-sm leading-relaxed">
             把"广告目标 + 护栏"翻译成出价决策，高风险变动走审批闸 · 自动收割否定词
           </p>

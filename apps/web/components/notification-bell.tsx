@@ -1,8 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Bell } from 'lucide-react';
 import { notificationApi, Notification, fmtDateTime } from '@/lib/api-ext';
 import { getToken } from '@/lib/api';
+import { consumeNotificationStream } from '@/lib/notification-stream';
 
 const KIND_ICON: Record<string, string> = {
   info: 'ℹ️', success: '✅', warning: '⚠️', error: '❌',
@@ -81,7 +83,7 @@ function writeLS(k: string, v: unknown) {
  *
  * 数据流:
  *   1) 挂载时立即拉一次 unread-count（HTTP）作为冷启动渲染源
- *   2) 同时建立 SSE EventSource /notifications/stream 订阅服务端 push
+ *   2) 前台通过带 Authorization 请求头的 SSE 订阅服务端 push
  *   3) 客户端本地维护 saved / snooze / archive 状态（localStorage 持久化）—
  *      后端目前没有这些字段的写接口,先在前端模拟,后端补齐后只需替换持久化层.
  *
@@ -125,10 +127,6 @@ export function NotificationBell() {
   const ref = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const esRef = useRef<EventSource | null>(null);
-  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const reconnectAttemptsRef = useRef<number>(0);
-  const pollFallbackTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const snoozeSweepTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // ── 本地持久化 hydrate ─────────────────────
@@ -183,82 +181,88 @@ export function NotificationBell() {
   }, []);
 
   // ── SSE 连接生命周期 ──────────────────────────────────
-  const ensurePollFallback = useCallback(() => {
-    if (pollFallbackTimerRef.current) return;
-    pollFallbackTimerRef.current = setInterval(loadCount, 60_000);
-  }, [loadCount]);
-
-  const connect = useCallback(() => {
-    if (typeof window === 'undefined' || typeof EventSource === 'undefined') return;
-    const token = getToken();
-    if (!token) return;
-
-    if (esRef.current) {
-      try { esRef.current.close(); } catch {}
-      esRef.current = null;
-    }
-
-    const url = `/api/v1/notifications/stream?access_token=${encodeURIComponent(token)}`;
-    let es: EventSource;
-    try {
-      es = new EventSource(url);
-    } catch {
-      ensurePollFallback();
-      return;
-    }
-    esRef.current = es;
-
-    es.addEventListener('ready', () => {
-      setStreaming(true);
-      reconnectAttemptsRef.current = 0;
-      if (pollFallbackTimerRef.current) {
-        clearInterval(pollFallbackTimerRef.current);
-        pollFallbackTimerRef.current = null;
-      }
-    });
-
-    es.addEventListener('unread-count', (ev: MessageEvent) => {
-      try {
-        const data = JSON.parse(ev.data) as { count: number };
-        setUnread(data.count);
-      } catch { /* ignore */ }
-    });
-
-    es.addEventListener('notification', (ev: MessageEvent) => {
-      try {
-        const data = JSON.parse(ev.data) as Notification & { tenantId?: string };
-        setUnread((prev) => prev + 1);
-        setItems((prev) => {
-          if (prev.some((n) => n.id === data.id)) return prev;
-          return [{ ...data, read: false }, ...prev].slice(0, 50);
-        });
-        setPulse(true);
-        setTimeout(() => setPulse(false), 1200);
-      } catch { /* ignore */ }
-    });
-
-    es.onerror = () => {
-      setStreaming(false);
-      try { es.close(); } catch {}
-      esRef.current = null;
-      const attempt = ++reconnectAttemptsRef.current;
-      const delay = [1000, 2000, 5000, 15000][Math.min(attempt - 1, 3)];
-      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-      reconnectTimerRef.current = setTimeout(() => connect(), delay);
-      ensurePollFallback();
-    };
-  }, [ensurePollFallback]);
-
-  // 初次挂载: 先拉一次 unread,再起 SSE
   useEffect(() => {
-    loadCount();
-    connect();
-    return () => {
-      if (esRef.current) { try { esRef.current.close(); } catch {} esRef.current = null; }
-      if (reconnectTimerRef.current) { clearTimeout(reconnectTimerRef.current); reconnectTimerRef.current = null; }
-      if (pollFallbackTimerRef.current) { clearInterval(pollFallbackTimerRef.current); pollFallbackTimerRef.current = null; }
+    let disposed = false;
+    let controller: AbortController | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let pulseTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempts = 0;
+    const visible = () => !disposed && document.visibilityState === 'visible';
+    const stopTimers = () => {
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (pollTimer) clearInterval(pollTimer);
+      reconnectTimer = null;
+      pollTimer = null;
     };
-  }, [loadCount, connect]);
+    const pause = () => {
+      stopTimers();
+      controller?.abort();
+      controller = null;
+      if (pulseTimer) clearTimeout(pulseTimer);
+      pulseTimer = null;
+      if (!disposed) { setStreaming(false); setPulse(false); }
+    };
+    const refreshCount = () => {
+      if (!visible()) return;
+      notificationApi.unreadCount().then((result) => {
+        if (visible()) setUnread(result.count);
+      }).catch(() => {});
+    };
+    const connect = () => {
+      if (!visible() || controller) return;
+      const token = getToken();
+      if (!token) return;
+      const current = new AbortController();
+      controller = current;
+      const isCurrent = () => visible() && controller === current && !current.signal.aborted;
+      const disconnected = () => {
+        if (!isCurrent()) return;
+        controller = null;
+        setStreaming(false);
+        if (pulseTimer) clearTimeout(pulseTimer);
+        pulseTimer = null;
+        setPulse(false);
+        const delay = [1000, 2000, 5000, 15000][Math.min(attempts++, 3)];
+        reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, delay);
+        if (!pollTimer) pollTimer = setInterval(refreshCount, 60_000);
+      };
+      void consumeNotificationStream(token, current.signal, ({ event, data: raw }) => {
+        if (!isCurrent()) return;
+        if (event === 'ready') {
+          setStreaming(true);
+          attempts = 0;
+          if (pollTimer) clearInterval(pollTimer);
+          pollTimer = null;
+          return;
+        }
+        try {
+          if (event === 'unread-count') {
+            const data = JSON.parse(raw) as { count: number };
+            if (Number.isFinite(data.count)) setUnread(Math.max(0, data.count));
+          } else if (event === 'notification') {
+            const data = JSON.parse(raw) as Notification;
+            if (typeof data.id !== 'string') return;
+            setUnread((prev) => prev + 1);
+            setItems((prev) => prev.some((n) => n.id === data.id) ? prev : [{ ...data, read: false }, ...prev].slice(0, 50));
+            setPulse(true);
+            if (pulseTimer) clearTimeout(pulseTimer);
+            pulseTimer = setTimeout(() => { pulseTimer = null; if (isCurrent()) setPulse(false); }, 1200);
+          }
+        } catch { /* Ignore malformed events; the connection remains usable. */ }
+      }).then(disconnected, disconnected);
+    };
+    const onVisibility = () => {
+      if (visible()) { refreshCount(); connect(); } else pause();
+    };
+    onVisibility();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      disposed = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      pause();
+    };
+  }, []);
 
   // 当下拉打开 → 拉最新 30 条
   useEffect(() => {
@@ -276,18 +280,6 @@ export function NotificationBell() {
     document.addEventListener('mousedown', onClick);
     return () => document.removeEventListener('mousedown', onClick);
   }, []);
-
-  // tab visibility 切换回前台 → 若 SSE 已断,重连
-  useEffect(() => {
-    const onVis = () => {
-      if (document.visibilityState === 'visible') {
-        if (!esRef.current) connect();
-        loadCount();
-      }
-    };
-    document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
-  }, [connect, loadCount]);
 
   // ── overlay 操作 ────────────────────────────────────
   const toggleSave = useCallback((id: string) => {
@@ -598,12 +590,12 @@ export function NotificationBell() {
     <div ref={ref} className="relative">
       <button
         onClick={() => setOpen(!open)}
-        className="relative p-2 hover:bg-cream-200 rounded-md transition-colors"
+        className="relative flex h-9 w-9 items-center justify-center rounded-full text-ink-700 hover:bg-cream-200 transition-colors"
         aria-label="通知"
         aria-expanded={open}
         aria-haspopup="dialog"
       >
-        <span className={`text-lg inline-block ${pulse ? 'animate-bounce' : ''}`}>🔔</span>
+        <Bell size={18} strokeWidth={1.9} className={pulse ? 'animate-bounce' : ''} aria-hidden="true" />
         {unread > 0 && (
           <>
             {/* 涟漪光晕 —— 仅未读 > 0 时活着 */}
@@ -632,7 +624,7 @@ export function NotificationBell() {
         <div
           role="dialog"
           aria-label="通知"
-          className="absolute right-0 mt-2 w-[calc(100vw-2rem)] sm:w-[28rem] bg-white border border-cream-400 rounded-xl shadow-soft z-50 max-h-[560px] overflow-hidden flex flex-col"
+          className="absolute right-0 mt-3 w-[calc(100vw-2rem)] sm:w-[28rem] bg-white border border-white/80 rounded-[24px] shadow-card z-50 max-h-[min(560px,80dvh)] overflow-hidden flex flex-col"
         >
           {/* 顶部:标题 + 实时 / 离线 + 全部已读 + 刷新 + 设置齿轮 */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-cream-300">
@@ -774,7 +766,7 @@ export function NotificationBell() {
               <span>{undo.label}</span>
               <button
                 onClick={undoLast}
-                className="text-claude-orange hover:underline ml-3"
+                className="text-white hover:underline ml-3"
               >
                 撤销
               </button>

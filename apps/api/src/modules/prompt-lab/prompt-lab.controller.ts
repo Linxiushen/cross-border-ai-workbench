@@ -45,7 +45,7 @@ export class PromptLabController {
     @CurrentUser() user: AuthUser,
     @Body() body: { name: string; description?: string; promptKey?: string },
   ) {
-    return this.lab.createPool({ tenantId: user.tenantId, ...body });
+    return this.lab.createPool({ name: body.name, description: body.description, promptKey: body.promptKey, tenantId: user.tenantId });
   }
 
   @Get('pools/:id')

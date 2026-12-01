@@ -20,7 +20,7 @@ export function ConditionalEdge(props: EdgeProps) {
   const [edgePath, labelX, labelY] = getSmoothStepPath({
     sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, borderRadius: 12,
   });
-  const stroke = guarded ? '#CC785C' : selected ? '#3D3935' : '#94a3b8';
+  const stroke = guarded ? 'var(--chart-2)' : selected ? 'rgb(var(--fg))' : 'rgb(var(--fg-muted))';
   const strokeWidth = selected ? 2 : 1.5;
   const dash = guarded ? undefined : '4 6';
 

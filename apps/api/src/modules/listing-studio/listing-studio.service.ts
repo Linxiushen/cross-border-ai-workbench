@@ -14,6 +14,8 @@ import {
   GenerateCopyDto,
   AuditDraftDto,
   ListDraftsQueryDto,
+  FinalizeDraftDto,
+  SaveDraftVersionDto,
 } from './dto/listing-studio.dto';
 
 /**
@@ -32,8 +34,7 @@ import {
  *   - prompt-lab + rag 是可选增强 — 这里先用内联 system prompt + seedKeywords 当 "knowledge",
  *     后续 wire-up 阶段可注入 PromptLabService.render('listing.copy.v1', vars) 替换;
  *     这样 MVP 不引入跨模块依赖也能跑通真实 LLM.
- *   - publishDraft 暂只标记 publishedAt + 写一条 ledger note;真接 publish 模块时在该方法里
- *     再 `this.moduleRef.get(PublishService)` 调用即可,不会破坏接口.
+ *   - 本地保存、审计、定稿与外部上架分开。未实现的发布接口明确拒绝，不伪造 live 状态。
  */
 @Injectable()
 export class ListingStudioService {
@@ -435,40 +436,72 @@ export class ListingStudioService {
   }
 
   // ────────────────────────────────────────────────────────────────────────────
-  // Publish: mark version + flip draft status (publish module integration is TODO)
+  // Local version save / finalization. Neither operation publishes to a marketplace.
   // ────────────────────────────────────────────────────────────────────────────
 
-  async publishDraft(tenantId: string, userId: string, draftId: string) {
+  async publishDraft(tenantId: string, _userId: string, draftId: string): Promise<never> {
     const draft = await this.prisma.listingDraft.findUnique({ where: { id: draftId } });
     if (!draft) throw new NotFoundException('draft not found');
     if (draft.tenantId !== tenantId) throw new ForbiddenException('tenant mismatch');
-    if (!draft.listingId) throw new BadRequestException('nothing generated to publish');
-
-    const version = await this.prisma.listingVersion.findFirst({
-      where: { listingId: draft.listingId },
-      orderBy: { versionNo: 'desc' },
+    throw new BadRequestException({
+      code: 'PUBLISHING_UNAVAILABLE',
+      message: '真实店铺上架尚未实现。请先保存并审计版本，再使用 /finalize 完成本地内容定稿。',
+      externallyPublished: false,
     });
-    if (!version) throw new BadRequestException('no version to publish');
+  }
 
-    await this.prisma.listingVersion.update({
-      where: { id: version.id },
-      data: {
-        attributes: {
-          ...((version.attributes as Record<string, unknown>) ?? {}),
-          publishedAt: new Date().toISOString(),
-          publishedBy: userId,
+  async saveDraftVersion(tenantId: string, userId: string, draftId: string, dto: SaveDraftVersionDto) {
+    if (Buffer.byteLength(dto.searchTerms, 'utf8') > 250) {
+      throw new BadRequestException('backend search terms must be at most 250 UTF-8 bytes');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const { draft, version } = await this.editableVersion(tx, tenantId, draftId, dto.expectedVersionId);
+      const saved = await tx.listingVersion.create({
+        data: {
+          listingId: version.listingId, versionNo: version.versionNo + 1,
+          title: dto.title, bullets: dto.bullets, description: dto.description, searchTerms: dto.searchTerms,
+          brand: version.brand, images: version.images ?? [], generatedBy: 'manual',
+          attributes: { editedBy: userId, editedAt: new Date().toISOString(), sourceVersionId: version.id },
         },
-      },
-    });
-    await this.prisma.listing.update({
-      where: { id: draft.listingId },
-      data: { status: 'live' },
-    });
-    await this.prisma.listingDraft.update({
-      where: { id: draft.id },
-      data: { status: 'published' },
-    });
-    return { ok: true, listingVersionId: version.id };
+      });
+      await tx.listing.update({ where: { id: version.listingId }, data: { currentVersionId: saved.id } });
+      await tx.listingDraft.update({ where: { id: draft.id }, data: { status: 'generated' } });
+      return saved;
+    }, { isolationLevel: 'Serializable' });
+  }
+
+  async finalizeDraft(tenantId: string, userId: string, draftId: string, dto: FinalizeDraftDto) {
+    return this.prisma.$transaction(async (tx) => {
+      const { draft, version } = await this.editableVersion(tx, tenantId, draftId, dto.expectedVersionId);
+      const audit = await tx.listingAuditReport.findFirst({
+        where: { tenantId, listingVersionId: version.id }, orderBy: { createdAt: 'desc' },
+      });
+      if (!audit) throw new BadRequestException('请先审计当前已保存版本，再定稿');
+      const attributes = version.attributes && typeof version.attributes === 'object' && !Array.isArray(version.attributes)
+        ? { ...version.attributes } as Record<string, any> : {};
+      delete attributes.publishedAt;
+      delete attributes.publishedBy;
+      const finalizedAt = attributes.finalizedAt ?? new Date().toISOString();
+      await tx.listingVersion.update({
+        where: { id: version.id },
+        data: { attributes: { ...attributes, finalizedAt, finalizedBy: attributes.finalizedBy ?? userId, auditReportId: audit.id, externallyPublished: false } },
+      });
+      await tx.listingDraft.update({ where: { id: draft.id }, data: { status: 'audited' } });
+      return { finalized: true, listingVersionId: version.id, auditReportId: audit.id, finalizedAt, externallyPublished: false, message: '已完成本地内容定稿，尚未在任何店铺上架。' };
+    }, { isolationLevel: 'Serializable' });
+  }
+
+  private async editableVersion(tx: any, tenantId: string, draftId: string, expectedVersionId: string) {
+    const draft = await tx.listingDraft.findUnique({ where: { id: draftId } });
+    if (!draft) throw new NotFoundException('draft not found');
+    if (draft.tenantId !== tenantId) throw new ForbiddenException('tenant mismatch');
+    if (!draft.listingId) throw new BadRequestException('请先生成版本');
+    const listing = await tx.listing.findUnique({ where: { id: draft.listingId } });
+    if (!listing || listing.tenantId !== tenantId) throw new ForbiddenException('tenant mismatch');
+    const version = await tx.listingVersion.findFirst({ where: { listingId: listing.id }, orderBy: { versionNo: 'desc' } });
+    if (!version) throw new BadRequestException('no version available');
+    if (version.id !== expectedVersionId) throw new BadRequestException('版本已更新，请刷新后重试');
+    return { draft, version };
   }
 
   // ────────────────────────────────────────────────────────────────────────────

@@ -6,6 +6,7 @@ import { WorkflowDlqService } from './retry/dlq.service';
 import { decideRetry, resolvePolicy } from './retry/retry-policy';
 import { normalizeError, serializeError, WorkflowError } from './retry/errors';
 import { RunEventBus } from './run-stream/run-event-bus';
+import { abortable } from '../../common/abortable';
 
 /** Truncate a JSON-serialisable value to a max byte length for live emission. */
 function truncateForStream(value: unknown, maxBytes = 4096): { value: any; truncated: boolean } {
@@ -242,7 +243,7 @@ export class WorkflowExecutorService {
               error: this.errFromOutput(errObj),
               attempts: step.outputs._attempts ?? 1,
               inputs: node.params,
-            });
+            }).catch(() => this.logger.warn(`Could not capture dead letter for run ${runId}, node ${node.id}`));
           }
         }
       }
@@ -315,11 +316,12 @@ export class WorkflowExecutorService {
     node: WorkflowNode,
     runId: string,
     upstream: Record<string, any>,
-    runCtx: { tenantId: string; triggeredBy: string; inputs: Record<string, any>; workflowId?: string },
+    runCtx: { tenantId: string; triggeredBy: string; inputs: Record<string, any>; workflowId?: string; definition?: WorkflowDefinition },
   ): Promise<ActionResult> {
     const action = this.actions.get(node.type);
     const policy = resolvePolicy(node);
-    const timeoutSec = Math.min(node.timeoutSec ?? DEFAULT_NODE_TIMEOUT_SEC, 600);
+    const requestedTimeout = Number(node.timeoutSec ?? DEFAULT_NODE_TIMEOUT_SEC);
+    const timeoutSec = Number.isFinite(requestedTimeout) && requestedTimeout > 0 ? Math.min(requestedTimeout, 600) : DEFAULT_NODE_TIMEOUT_SEC;
     let attempt = 0;
     let lastErr: WorkflowError | null = null;
 
@@ -350,6 +352,9 @@ export class WorkflowExecutorService {
         startedAt: startedAt.toISOString(),
       });
 
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(new WorkflowError('timeout', `node timed out after ${timeoutSec}s`)), timeoutSec * 1000);
+
       try {
         // manual_input / noop / try_catch 直接通过
         if (node.type === 'manual_input' || node.type === 'noop' || node.type === 'try_catch') {
@@ -363,7 +368,7 @@ export class WorkflowExecutorService {
 
         // parallel_map (unchanged from prior implementation)
         if (node.type === 'parallel_map') {
-          const list = resolveTemplate(node.params.over, this.makeCtx(node, runId, upstream, runCtx));
+          const list = resolveTemplate(node.params.over, this.makeCtx(node, runId, upstream, runCtx, ctrl.signal));
           if (!Array.isArray(list)) throw new WorkflowError('validation', 'parallel_map.over must resolve to array');
           const subAction = node.params.action_type ? this.actions.get(node.params.action_type) : undefined;
           if (!subAction) throw new WorkflowError('validation', `parallel_map.action_type '${node.params.action_type}' unknown`);
@@ -371,9 +376,9 @@ export class WorkflowExecutorService {
           const outs: any[] = [];
           for (let i = 0; i < list.length && i < 50; i++) {
             const item = list[i];
-            const ctx = this.makeCtx(node, runId, { ...upstream, $each: { outputs: item } }, runCtx);
+            const ctx = this.makeCtx(node, runId, { ...upstream, $each: { outputs: item } }, runCtx, ctrl.signal);
             const resolved = resolveTemplate(subParamsTemplate, ctx);
-            const r = await subAction.execute(resolved, ctx);
+            const r = await abortable(() => subAction.execute(resolved, ctx), ctrl.signal);
             outs.push(r.outputs);
           }
           const mappedOut = { count: outs.length, items: outs.slice(0, 10) };
@@ -393,12 +398,12 @@ export class WorkflowExecutorService {
           let stopped: 'condition' | 'max' = 'max';
           for (let it = 0; it < maxIterations; it++) {
             const loopUpstream = { ...upstream, loop: { outputs: last, iteration: it } };
-            const ctx = this.makeCtx(node, runId, loopUpstream, runCtx);
+            const ctx = this.makeCtx(node, runId, loopUpstream, runCtx, ctrl.signal);
             const resolved = resolveTemplate(node.params.action_params ?? {}, ctx);
-            const r = await subAction.execute(resolved, ctx);
+            const r = await abortable(() => subAction.execute(resolved, ctx), ctrl.signal);
             last = r.outputs;
             history.push(r.outputs);
-            const stopCtx = this.makeCtx(node, runId, { ...upstream, loop: { outputs: last, iteration: it } }, runCtx);
+            const stopCtx = this.makeCtx(node, runId, { ...upstream, loop: { outputs: last, iteration: it } }, runCtx, ctrl.signal);
             if (evalCondition(condition, stopCtx)) { stopped = 'condition'; break; }
           }
           const loopOut = { iterations: history.length, stopped, last };
@@ -409,19 +414,15 @@ export class WorkflowExecutorService {
 
         if (!action) throw new WorkflowError('validation', `no action registered for type '${node.type}'`);
 
-        const ctx = this.makeCtx(node, runId, upstream, runCtx);
+        const ctx = this.makeCtx(node, runId, upstream, runCtx, ctrl.signal);
         const resolvedParams = resolveTemplate(node.params, ctx);
-        const result = await Promise.race([
-          action.execute(resolvedParams, ctx),
-          new Promise<ActionResult>((_, rej) =>
-            setTimeout(() => rej(new WorkflowError('timeout', `node timed out after ${timeoutSec}s`)), timeoutSec * 1000),
-          ),
-        ]);
+        const result = await abortable(() => action.execute(resolvedParams, ctx), ctrl.signal);
 
         await this.completeStep(stepRow?.id, 'succeeded', result.outputs, null, startedAt);
         this.emitNodeCompleted(runId, node, stepRow?.id, attempt, result.outputs, startedAt);
         return result;
       } catch (raw: any) {
+        clearTimeout(timer);
         const err = normalizeError(raw);
         lastErr = err;
         const decision = decideRetry(attempt, err, node);
@@ -451,7 +452,7 @@ export class WorkflowExecutorService {
         if (decision.delayMs > 0) {
           await new Promise((r) => setTimeout(r, decision.delayMs));
         }
-      }
+      } finally { clearTimeout(timer); }
     }
 
     // 全部 retry 失败 — write a synthetic outputs object that flags the failure
@@ -465,19 +466,8 @@ export class WorkflowExecutorService {
       attempt,
       error: serializeError(err),
     });
-    // Capture in DLQ if the node opted in AND we're going to fail-fast.
-    if (node.deadLetter && !node.continueOnError) {
-      await this.dlq.capture({
-        tenantId: runCtx.tenantId,
-        workflowId: (runCtx.workflowId ?? '') || (await this.lookupWorkflowId(runId)),
-        runId,
-        nodeId: node.id,
-        nodeType: node.type,
-        error: err,
-        attempts: attempt,
-        inputs: node.params,
-      });
-    }
+    // The layer-level fail-fast decision owns DLQ capture. A node handled by
+    // try/catch is not a dead letter, and terminal failures are captured once.
     return { outputs, summary: `failed: ${err.code}: ${err.message}` };
   }
 
@@ -530,7 +520,8 @@ export class WorkflowExecutorService {
     node: WorkflowNode,
     runId: string,
     upstream: Record<string, any>,
-    runCtx: { tenantId: string; triggeredBy: string; inputs: Record<string, any> },
+    runCtx: { tenantId: string; triggeredBy: string; inputs: Record<string, any>; definition?: WorkflowDefinition },
+    signal?: AbortSignal,
   ): ActionContext {
     return {
       tenantId: runCtx.tenantId,
@@ -539,6 +530,9 @@ export class WorkflowExecutorService {
       nodeId: node.id,
       upstream,
       runInputs: runCtx.inputs,
+      signal,
+      modelConnectionId: runCtx.definition?.modelConnection?.connectionId,
+      modelId: runCtx.definition?.modelConnection?.modelId,
       node,
       services: {
         prisma: this.prisma,

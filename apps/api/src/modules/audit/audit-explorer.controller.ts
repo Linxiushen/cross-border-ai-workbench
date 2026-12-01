@@ -12,6 +12,7 @@ import type { Response } from 'express';
 import { AuditExplorerService, ExplorerFilters } from './audit-explorer.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AdminGuard } from '../admin/admin.guard';
+import { positiveBigInt } from '../../common/positive-bigint';
 
 /**
  * AuditExplorerController — admin-only.
@@ -80,12 +81,7 @@ export class AuditExplorerController {
   @Get(':id')
   @ApiOperation({ summary: 'Get a single audit event by id (BigInt as string)' })
   async getOne(@Param('id') id: string) {
-    let big: bigint;
-    try {
-      big = BigInt(id);
-    } catch {
-      throw new BadRequestException('id must be a numeric string');
-    }
+    const big = positiveBigInt(id);
     const row = await this.explorer.getById(big);
     return { event: row };
   }
@@ -162,13 +158,7 @@ export class AuditExplorerController {
       const n = parseInt(q.limit, 10);
       if (!Number.isNaN(n)) f.limit = n;
     }
-    if (q.cursor) {
-      try {
-        f.cursor = BigInt(q.cursor);
-      } catch {
-        throw new BadRequestException('cursor must be a numeric string');
-      }
-    }
+    if (q.cursor !== undefined) f.cursor = positiveBigInt(q.cursor, 'cursor');
     if (q.tenantId) f.tenantId = q.tenantId.trim();
     return f;
   }

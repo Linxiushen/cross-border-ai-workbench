@@ -46,7 +46,7 @@ export class ContactService {
     for (const r of rows) {
       if (!r.email || !r.email.includes('@')) { skipped++; continue; }
       try {
-        await this.upsert({ tenantId, ...r, source: 'import' });
+        await this.upsert({ ...r, tenantId, source: 'import' });
         imported++;
       } catch {
         skipped++;

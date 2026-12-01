@@ -120,6 +120,8 @@ export interface WorkflowEdge {
 export interface WorkflowDefinition {
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
+  /** Default tenant-owned LLM route; nodes may override it explicitly. */
+  modelConnection?: { connectionId: string; modelId?: string };
   /** 起始输入字段 schema（运行时由 inputs 覆盖） */
   inputs?: Record<string, { type: string; required?: boolean; default?: any; description?: string }>;
 }
@@ -137,6 +139,10 @@ export interface ActionContext {
   upstream: Record<string, any>;
   /** 整个 run 的初始 inputs */
   runInputs: Record<string, any>;
+  /** Attempt deadline / inherited cancellation. Forward to every external call. */
+  signal?: AbortSignal;
+  modelConnectionId?: string;
+  modelId?: string;
   /** 用于推进度 / 子日志 */
   emit?: (event: { phase: string; ratio?: number; detail?: string }) => void;
   /**

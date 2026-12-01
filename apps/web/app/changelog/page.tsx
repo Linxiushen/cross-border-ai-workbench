@@ -1,3 +1,5 @@
+import { ResourceHeader } from '@/components/marketing-chrome';
+
 export const dynamic = 'force-static';
 export const metadata = { title: 'Neptune.AI · Changelog' };
 
@@ -47,22 +49,23 @@ const CHANGELOG: Entry[] = [
 
 export default function ChangelogPage() {
   return (
-    <main className="min-h-screen bg-cream-100 px-6 py-16">
-      <div className="max-w-3xl mx-auto">
+    <main className="min-h-screen bg-cream-200 pb-10">
+      <ResourceHeader active="changelog" />
+      <div className="max-w-3xl mx-auto px-6 py-10">
         <div className="text-[10px] uppercase tracking-eyebrow text-claude-orange font-medium mb-1">
           PRODUCT CHANGELOG
         </div>
-        <h1 className="font-serif text-4xl text-ink-900 tracking-tightish">变更日志</h1>
+        <h1 className="text-4xl font-semibold text-ink-900 tracking-tight">变更日志</h1>
         <p className="text-sm text-ink-500 mt-2 max-w-xl">
           Neptune.AI 每一轮深度优化的产品 + 工程更新。每一条都可在面板里点开实际验证。
         </p>
 
         <div className="mt-10 space-y-8">
           {CHANGELOG.map((e) => (
-            <article key={e.version} className="bg-white border border-cream-400 rounded-2xl p-6">
+            <article key={e.version} className="material-card bg-white rounded-[24px] p-6">
               <div className="flex items-baseline justify-between gap-2 mb-3">
                 <div>
-                  <span className="font-serif text-xl text-ink-900 tracking-tightish">v{e.version}</span>
+                  <span className="text-lg font-semibold tabular-nums text-ink-900 tracking-tight">v{e.version}</span>
                   {e.tag && (
                     <span className="ml-2 text-[10px] uppercase tracking-eyebrow text-claude-orange font-medium">{e.tag}</span>
                   )}

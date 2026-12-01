@@ -40,13 +40,13 @@ export class CustomMcpController {
   constructor(private readonly customMcp: CustomMcpService) {}
 
   @Get()
-  @ApiOperation({ summary: '列出本租户全部自定义 MCP 工具' })
+  @ApiOperation({ summary: '列出本租户全部自定义 HTTP 工具（非 MCP 协议）' })
   list(@CurrentUser() user: AuthUser, @Query() query: ListCustomMcpQueryDto) {
     return this.customMcp.list(user.tenantId, query);
   }
 
   @Post()
-  @ApiOperation({ summary: '注册一个自定义 MCP 工具' })
+  @ApiOperation({ summary: '注册一个自定义 HTTP 工具' })
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateCustomMcpToolDto) {
     return this.customMcp.create(user.tenantId, user.userId, dto);
   }
@@ -86,12 +86,12 @@ export class CustomMcpController {
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateCustomMcpToolDto,
   ) {
-    return this.customMcp.update(user.tenantId, id, dto);
+    return this.customMcp.update(user.tenantId, id, user.userId, dto);
   }
 
   @Delete(':id')
   @ApiOperation({ summary: '删除自定义工具（含调用历史，级联）' })
   remove(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string) {
-    return this.customMcp.remove(user.tenantId, id);
+    return this.customMcp.remove(user.tenantId, id, user.userId);
   }
 }

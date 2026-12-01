@@ -72,7 +72,7 @@ function Inner() {
           <div className="text-[10px] uppercase tracking-eyebrow text-claude-orange font-medium mb-1">
             ADMIN · APPROVALS
           </div>
-          <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">审批中心</h1>
+          <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">审批中心</h1>
           <p className="text-sm text-ink-500 mt-2">
             Agent 的破坏性操作 (发布 listing / 发邮件 / 超额扣费 / 删数据) 进入审批队列,人工通过后才执行
           </p>

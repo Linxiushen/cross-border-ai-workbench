@@ -131,8 +131,8 @@ const PLATFORMS: Platform[] = [
     color: '#232F3E',
     desc: '广告数据管道脚手架就绪 · 当前返回演示数据',
     scaffoldHint: '后端返回演示数据,生产 SDK 待接入 · 需先连接 Amazon SP-API',
-    internalHref: '/ads',
-    internalCta: '查看 Mock 数据',
+    internalHref: '/ppc-autopilot',
+    internalCta: '查看广告工作台',
   },
   {
     id: 'keepa',       name: 'Keepa',         category: 'ads', status: 'soon', icon: 'K',  color: '#A8451A',
@@ -193,7 +193,7 @@ const PLATFORMS: Platform[] = [
     category: 'llm',
     status: 'env',
     icon: 'C',
-    color: '#CC785C',
+    color: '#0F8F6F',
     desc: 'LinkFox 默认推理引擎 · 真实 SDK',
     envHint: 'ANTHROPIC_API_KEY',
     envReady: true,
@@ -362,7 +362,7 @@ function IntegrationsPageInner() {
         <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
           Integrations
         </div>
-        <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">第三方集成</h1>
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">第三方集成</h1>
         <p className="text-ink-500 mt-2 text-sm leading-relaxed">
           连接你的店铺、广告、支付与 AI 服务,让 LinkFox 真正成为你的运营中枢
         </p>
@@ -397,6 +397,7 @@ function IntegrationsPageInner() {
           <input
             type="search"
             placeholder="搜索平台..."
+            aria-label="搜索平台"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className="w-full pl-9 pr-3 py-2 bg-white border border-cream-400 rounded-lg text-sm text-ink-800 placeholder:text-ink-400 focus:outline-none focus:border-claude-400 focus:shadow-ringClaude"
@@ -623,6 +624,7 @@ function PlatformCard({
       {platform.regions && platform.status === 'live' && !connected && (
         <div className="mb-3">
           <select
+            aria-label={`${platform.name} 市场`}
             value={region}
             onChange={(e) => setRegion(e.target.value)}
             className="w-full px-3 py-2 bg-cream-50 border border-cream-400 rounded-lg text-xs text-ink-700 focus:outline-none focus:bg-white focus:shadow-ringClaude"

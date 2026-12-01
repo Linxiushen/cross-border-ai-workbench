@@ -1,9 +1,19 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, AuthUser } from '../../common/current-user.decorator';
 import { McpClientService } from './mcp-client.service';
 import { CreateMcpServerDto, UpdateMcpServerDto } from './dto/mcp-client.dto';
+import { MCP_CATALOG } from './catalog';
+
+@ApiTags('mcp-client')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard)
+@Controller('mcp-client')
+export class McpCatalogController {
+  @Get('catalog')
+  catalog() { return MCP_CATALOG; }
+}
 
 /**
  * 外部 MCP server 连接管理。注册的连接里 enabled 的工具会自动并进聊天 Agent 的工具集。
@@ -30,25 +40,30 @@ export class McpClientController {
 
   @Get(':id')
   @ApiOperation({ summary: '连接详情（含缓存的工具清单与状态）' })
-  get(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+  get(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string) {
     return this.svc.get(user.tenantId, id);
   }
 
   @Patch(':id')
   @ApiOperation({ summary: '更新连接（URL/鉴权/启用状态等）' })
-  update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateMcpServerDto) {
-    return this.svc.update(user.tenantId, id, dto);
+  update(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string, @Body() dto: UpdateMcpServerDto) {
+    return this.svc.update(user.tenantId, id, user.userId, dto);
   }
 
   @Delete(':id')
   @ApiOperation({ summary: '删除连接' })
-  remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.svc.remove(user.tenantId, id);
+  remove(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string) {
+    return this.svc.remove(user.tenantId, id, user.userId);
   }
 
   @Post(':id/test')
   @ApiOperation({ summary: '测试连接 + 刷新工具清单缓存' })
-  test(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+  test(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string) {
     return this.svc.refresh(user.tenantId, id);
+  }
+
+  @Get(':id/tools')
+  tools(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string) {
+    return this.svc.tools(user.tenantId, id);
   }
 }

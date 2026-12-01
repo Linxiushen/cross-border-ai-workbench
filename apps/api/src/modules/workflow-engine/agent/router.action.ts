@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ActionContext, ActionResult, WorkflowAction } from '../types';
 import { StructuredOutputService } from '../../structured/structured-output.service';
+import { workflowModelContext } from '../model-context';
 import { RouteSchema, buildRouteSystem, buildRouteUser } from './prompts';
 
 /**
@@ -41,8 +42,7 @@ export class RouterAction implements WorkflowAction {
       schema: RouteSchema,
       maxRetries: 1,
       reasonTag: 'wf_llm_route',
-      tenantId: ctx.tenantId,
-      userId: ctx.userId,
+      ...workflowModelContext(params, ctx),
     });
     if (!r.ok) throw new Error(`llm_route 失败: ${r.error}`);
 

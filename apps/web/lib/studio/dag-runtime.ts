@@ -191,6 +191,7 @@ export async function runNode(
   const pollMs = opts.pollMs ?? 1500;
   const timeoutSec = opts.timeoutSec ?? 180;
   const started = Date.now();
+  if (opts.signal?.aborted) return { status: 'failed', error: '已取消', startedAt: started, finishedAt: started };
   const initRt: NodeRuntime = { status: 'queued', startedAt: started };
   opts.onProgress?.(node.id, initRt);
 

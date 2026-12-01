@@ -3,7 +3,7 @@
 /**
  * 落地页「能力总览」—— 专业、有数据、有动效的能力展示。
  *
- * 设计（全部在既有品牌色内：cream / ink / claude）：
+ * 设计：浅灰紫工作底座、白色嵌板、柔和彩色能力模块。
  *   - 进入视口才触发动效（IntersectionObserver），尊重 prefers-reduced-motion。
  *   - 两张「旗舰」大卡：数字 count-up + 工具芯片错峰浮现 / 迷你柱状图逐根升起。
  *   - 六张能力卡：图标 + 指标徽章 + 错峰淡入上移 + hover 抬升/橙线滑出。
@@ -38,6 +38,7 @@ function CountUp({ to, inView, prefix = '', suffix = '', duration = 1200 }: {
   const [n, setN] = useState(0);
   useEffect(() => {
     if (!inView) return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { setN(to); return; }
     let raf = 0;
     const start = performance.now();
     const tick = (t: number) => {
@@ -113,14 +114,7 @@ export function FeaturesGrid() {
   const [ref, inView] = useInView<HTMLDivElement>();
 
   return (
-    <section className="relative isolate py-24">
-      {/* 极淡的橙色点阵纹理底图 */}
-      <div
-        aria-hidden
-        className="absolute inset-0 -z-10 opacity-50"
-        style={{ backgroundImage: 'radial-gradient(circle, rgba(204,120,92,0.08) 1px, transparent 1px)', backgroundSize: '22px 22px' }}
-      />
-
+    <section className="relative isolate py-16 sm:py-20">
       <div ref={ref} className="max-w-6xl mx-auto px-6">
         {/* 章节标题 */}
         <header className="text-center mb-14">
@@ -129,10 +123,9 @@ export function FeaturesGrid() {
             Capabilities · 能力总览
             <span className="inline-block w-1.5 h-1.5 bg-claude-orange rounded-full" />
           </div>
-          <h2 className="font-serif text-4xl md:text-5xl text-ink-900 mt-4 tracking-tight">
-            把整个跨境运营，<span className="text-claude-600">收进一个对话框</span>
+          <h2 className="text-3xl font-semibold md:text-4xl text-ink-900 mt-4 tracking-tight">
+            把整个跨境运营，<span className="text-ink-500">收进一个对话框</span>
           </h2>
-          <div className="w-12 h-px bg-claude-orange mx-auto mt-6" />
           <p className="mt-6 text-ink-500 text-base max-w-2xl mx-auto">
             从选品到上架、从作图到投放、从数据到自动化 —— 一个入口，背后是一整套专业能力。
           </p>
@@ -142,16 +135,16 @@ export function FeaturesGrid() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-5">
           {/* 旗舰 1：一个对话框替代整套工具 */}
           <article
-            className={`relative overflow-hidden rounded-2xl border border-claude-200 bg-gradient-to-br from-white to-claude-50/50 p-7 shadow-soft transition-all duration-700 ${inView ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}
+            className={`tone-lavender relative overflow-hidden rounded-[24px] p-7 shadow-soft transition-[opacity,transform] duration-300 ${inView ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}
           >
-            <div className="text-[10px] uppercase tracking-[0.16em] text-claude-orange font-medium">核心 · 智能体</div>
+            <div className="text-[10px] uppercase tracking-[0.16em] text-ink-500 font-medium">核心 · 智能体</div>
             <div className="mt-3 flex items-end gap-3">
-              <div className="font-serif text-6xl leading-none text-ink-900">
+              <div className="text-6xl font-semibold tracking-tight leading-none text-ink-900">
                 <CountUp to={77} inView={inView} />
               </div>
               <div className="pb-1.5 text-sm text-ink-500">个内置 AI 工具<br />一个对话框直接调用</div>
             </div>
-            <h3 className="font-serif text-2xl text-ink-900 mt-5">一句话，替代一整套运营工具</h3>
+            <h3 className="text-xl font-semibold text-ink-900 mt-5">一句话，替代一整套运营工具</h3>
             <p className="mt-2 text-sm text-ink-600 leading-relaxed">
               自然语言直接驱动：联网搜索、视觉理解、自动规划多步骤、调工具、出结果 —— 不用在 30 个软件之间来回切。
             </p>
@@ -171,10 +164,10 @@ export function FeaturesGrid() {
 
           {/* 旗舰 2：品类调研 Agent + 迷你柱状图 */}
           <article
-            className={`relative overflow-hidden rounded-2xl border border-cream-400/70 bg-white p-7 shadow-soft transition-all duration-700 delay-100 ${inView ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}
+            className={`tone-butter relative overflow-hidden rounded-[24px] p-7 shadow-soft transition-[opacity,transform] duration-300 delay-75 ${inView ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}
           >
-            <div className="text-[10px] uppercase tracking-[0.16em] text-claude-orange font-medium">旗舰 · 市场调研 Agent</div>
-            <h3 className="font-serif text-2xl text-ink-900 mt-3">AI 品类调研</h3>
+            <div className="text-[10px] uppercase tracking-[0.16em] text-ink-500 font-medium">旗舰 · 市场调研 Agent</div>
+            <h3 className="text-xl font-semibold text-ink-900 mt-3">AI 品类调研</h3>
             <p className="mt-2 text-sm text-ink-600 leading-relaxed">
               采集 TOP ASIN → 富化物理属性标签 → 确定性聚合，自动出月度趋势、品牌集中度、新品占比、竞品份额报告。
             </p>
@@ -183,13 +176,13 @@ export function FeaturesGrid() {
               {TREND_BARS.map((h, idx) => (
                 <div
                   key={idx}
-                  className="flex-1 rounded-t bg-gradient-to-t from-claude-300 to-claude-orange origin-bottom transition-transform duration-700 ease-out"
+                  className="flex-1 rounded-t-[7px] bg-ink-900/75 origin-bottom transition-transform duration-300 ease-out"
                   style={{ height: `${h}%`, transform: inView ? 'scaleY(1)' : 'scaleY(0)', transitionDelay: `${200 + idx * 80}ms` }}
                 />
               ))}
             </div>
             <div className="mt-4 flex items-center gap-4 text-xs text-ink-500">
-              <span><span className="font-serif text-lg text-ink-900"><CountUp to={24} inView={inView} /></span> 个月趋势</span>
+              <span><span className="text-lg font-semibold text-ink-900"><CountUp to={24} inView={inView} /></span> 个月趋势</span>
               <span className="text-cream-500">·</span>
               <span>多平台数据源</span>
               <span className="text-cream-500">·</span>
@@ -203,21 +196,20 @@ export function FeaturesGrid() {
           {CAPS.map((c, idx) => (
             <article
               key={c.title}
-              className={`group relative bg-white border border-cream-400/60 rounded-xl p-7 overflow-hidden transition-all duration-500 ease-out hover:border-claude-300 hover:-translate-y-1 hover:shadow-soft ${inView ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-5'}`}
+              className={`material-card group relative bg-white rounded-[24px] p-6 overflow-hidden transition-[opacity,transform,box-shadow] duration-300 ease-out hover:-translate-y-0.5 hover:shadow-lift ${inView ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-5'}`}
               style={{ transitionDelay: `${idx * 90}ms` }}
             >
               <div className="flex items-start justify-between">
-                <div className="w-11 h-11 rounded-lg bg-claude-50 text-claude-orange flex items-center justify-center transition-transform duration-300 group-hover:scale-110 group-hover:shadow-soft">
+                <div className={`w-11 h-11 rounded-[14px] text-ink-900 flex items-center justify-center ${['tone-lavender', 'tone-butter', 'tone-mint', 'tone-peach'][idx % 4]}`}>
                   {c.icon}
                 </div>
                 <span className="text-[11px] px-2 py-0.5 rounded-full bg-cream-100 border border-cream-300 text-ink-500 font-medium">{c.metric}</span>
               </div>
               <div className="mt-5">
-                <div className="text-[10px] uppercase tracking-[0.16em] text-claude-orange font-medium">{c.category}</div>
-                <h3 className="font-serif text-xl text-ink-900 mt-2 leading-snug">{c.title}</h3>
+                <div className="text-[10px] uppercase tracking-[0.16em] text-ink-400 font-medium">{c.category}</div>
+                <h3 className="text-lg font-semibold text-ink-900 mt-2 leading-snug">{c.title}</h3>
                 <p className="mt-3 text-sm text-ink-600 leading-relaxed">{c.desc}</p>
               </div>
-              <div aria-hidden className="absolute bottom-0 left-0 h-[2px] bg-claude-orange w-0 group-hover:w-full transition-all duration-500 ease-out" />
             </article>
           ))}
         </div>

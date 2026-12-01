@@ -419,7 +419,7 @@ function ArenaPageInner() {
         <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
           Benchmark
         </div>
-        <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">{t('title')}</h1>
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">{t('title')}</h1>
         <p className="text-ink-500 mt-2 text-sm leading-relaxed max-w-2xl">{t('subtitle')}</p>
       </div>
 

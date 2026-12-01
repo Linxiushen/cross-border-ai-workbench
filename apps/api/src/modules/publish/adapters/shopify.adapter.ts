@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { ChannelAdapter, MasterProduct, PublishResult, ValidationResult, baseValidate } from './types';
+import { ChannelAdapter, MasterProduct, PublishResult, ValidationResult, baseValidate, PUBLISHING_UNAVAILABLE } from './types';
 
 /**
  * Shopify adapter —— 转成 Shopify Admin API product create 格式.
@@ -8,6 +8,10 @@ import { ChannelAdapter, MasterProduct, PublishResult, ValidationResult, baseVal
 @Injectable()
 export class ShopifyAdapter implements ChannelAdapter {
   channel = 'shopify';
+
+  capability() {
+    return { channel: this.channel, validationAvailable: true, exportAvailable: true, publishingAvailable: false, reason: PUBLISHING_UNAVAILABLE };
+  }
 
   validate(p: MasterProduct): ValidationResult {
     return baseValidate(p, {
@@ -48,13 +52,7 @@ export class ShopifyAdapter implements ChannelAdapter {
   }
 
   async publish(payload: Record<string, any>, creds: Record<string, any>): Promise<PublishResult> {
-    // 真生产: POST https://{shop}.myshopify.com/admin/api/2024-01/products.json
-    const shop = creds.shop ?? 'demo-shop';
-    const id = Math.floor(Math.random() * 1e12).toString();
-    return {
-      externalId: id,
-      externalUrl: `https://${shop}.myshopify.com/admin/products/${id}`,
-    };
+    throw new Error(PUBLISHING_UNAVAILABLE);
   }
 }
 

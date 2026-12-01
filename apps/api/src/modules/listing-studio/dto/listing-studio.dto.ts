@@ -6,7 +6,9 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
   Length,
+  MaxLength,
   Max,
   Min,
 } from 'class-validator';
@@ -79,6 +81,32 @@ export class AuditDraftDto {
   @ArrayMaxSize(200)
   @IsString({ each: true })
   keywordBank?: string[];
+}
+
+export class FinalizeDraftDto {
+  @IsUUID()
+  expectedVersionId!: string;
+}
+
+export class SaveDraftVersionDto extends FinalizeDraftDto {
+  @IsString()
+  @Length(1, 200)
+  title!: string;
+
+  @IsArray()
+  @ArrayMinSize(5)
+  @ArrayMaxSize(5)
+  @IsString({ each: true })
+  @Length(1, 500, { each: true })
+  bullets!: string[];
+
+  @IsString()
+  @Length(1, 2000)
+  description!: string;
+
+  @IsString()
+  @MaxLength(250)
+  searchTerms!: string;
 }
 
 export class ListDraftsQueryDto {

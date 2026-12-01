@@ -32,8 +32,20 @@ export interface PublishResult {
   externalUrl?: string;
 }
 
+export interface ChannelCapability {
+  channel: string;
+  validationAvailable: boolean;
+  exportAvailable: boolean;
+  publishingAvailable: boolean;
+  reason: string;
+}
+
+export const PUBLISHING_UNAVAILABLE =
+  '真实店铺发布尚未实现；当前仅提供本地格式校验、预览和渠道 JSON 导出。';
+
 export interface ChannelAdapter {
   channel: string;
+  capability(): ChannelCapability;
   /** 校验 master product 是否能上此渠道 */
   validate(product: MasterProduct): ValidationResult;
   /** 转成渠道 payload */

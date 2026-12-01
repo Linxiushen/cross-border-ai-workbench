@@ -1,7 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { LoadError } from '@/components/ui/load-error';
+import { friendlyError } from '@/lib/error-message';
 
 interface QuotaStatus {
   plan: string;
@@ -15,7 +17,7 @@ const PLAN_LABEL: Record<string, string> = {
 };
 
 function Bar({ spent, cap }: { spent: number; cap: number }) {
-  const pct = Math.min(100, (spent / cap) * 100);
+  const pct = cap > 0 ? Math.max(0, Math.min(100, (spent / cap) * 100)) : 0;
   const color = pct > 90 ? 'bg-claude-500' : pct > 70 ? 'bg-amber-500' : 'bg-emerald-500';
   return (
     <div className="w-full bg-cream-200 rounded-full h-2 overflow-hidden">
@@ -26,20 +28,33 @@ function Bar({ spent, cap }: { spent: number; cap: number }) {
 
 export default function QuotaPage() {
   const [q, setQ] = useState<QuotaStatus | null>(null);
-  useEffect(() => { api.getQuota().then(setQ as any); }, []);
-
-  if (!q) return <main className="px-10 py-12 text-ink-400">加载中…</main>;
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      setQ(await api.getQuota() as QuotaStatus);
+    } catch (error) {
+      setLoadError(friendlyError(error));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => { void refresh(); }, [refresh]);
 
   return (
     <main className="px-4 sm:px-6 lg:px-10 py-8 lg:py-12 max-w-3xl mx-auto">
       <div className="mb-10">
-        <h1 className="font-serif text-3xl text-ink-900">配额与用量</h1>
-        <p className="text-ink-500 mt-2">
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 font-semibold">配额与用量</h1>
+        {!loading && !loadError && q && <p className="text-ink-500 mt-2">
           当前套餐：<span className="font-medium text-ink-800">{PLAN_LABEL[q.plan] ?? q.plan}</span>
-        </p>
+        </p>}
       </div>
 
-      <div className="space-y-6">
+      {loading ? <p role="status" className="py-12 text-sm text-ink-400">正在加载配额与用量…</p> : loadError ? (
+        <LoadError title="配额与用量加载失败" message={loadError} onRetry={() => void refresh()} />
+      ) : q && <div className="space-y-6">
         <div className="bg-white border border-cream-400 rounded-2xl p-6">
           <div className="flex items-baseline justify-between mb-3">
             <div className="font-serif text-lg">今日用量</div>
@@ -66,7 +81,7 @@ export default function QuotaPage() {
             <li>需要更高配额请升级套餐 / 联系商务</li>
           </ul>
         </div>
-      </div>
+      </div>}
     </main>
   );
 }

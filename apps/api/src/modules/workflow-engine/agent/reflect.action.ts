@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ActionContext, ActionResult, WorkflowAction } from '../types';
 import { StructuredOutputService } from '../../structured/structured-output.service';
+import { workflowModelContext } from '../model-context';
 import { ReflectSchema, buildReflectSystem, buildReflectUser } from './prompts';
 
 /**
@@ -38,8 +39,7 @@ export class ReflectAction implements WorkflowAction {
       schema: ReflectSchema,
       maxRetries: 1,
       reasonTag: 'wf_reflect',
-      tenantId: ctx.tenantId,
-      userId: ctx.userId,
+      ...workflowModelContext(params, ctx),
     });
     if (!r.ok) throw new Error(`reflect 失败: ${r.error}`);
 

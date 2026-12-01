@@ -132,8 +132,9 @@ function CostPanel() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <label className="text-sm text-ink-600">窗口</label>
+          <label htmlFor="router-cost-window" className="text-sm text-ink-600">窗口</label>
           <select
+            id="router-cost-window"
             value={days}
             onChange={(e) => setDays(parseInt(e.target.value, 10))}
             className="text-sm border border-ink-200 rounded px-2 py-1 bg-white"
@@ -175,6 +176,7 @@ function CostPanel() {
         title="Breakdown"
         right={
           <select
+            aria-label="成本明细维度"
             value={dim}
             onChange={(e) => setDim(e.target.value as any)}
             className="text-sm border border-ink-200 rounded px-2 py-1 bg-white"

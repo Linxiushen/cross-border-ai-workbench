@@ -129,7 +129,7 @@ function SsoAdmin() {
     <main className="px-4 sm:px-6 lg:px-10 py-8 lg:py-12 max-w-5xl mx-auto">
       <header className="mb-8 flex items-start justify-between gap-4">
         <div>
-          <h1 className="font-serif text-3xl text-ink-900">SSO 配置</h1>
+          <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 font-semibold">SSO 配置</h1>
           <p className="text-ink-500 mt-2 max-w-xl text-sm">
             目前仅支持 OIDC 登录。已有 SAML 配置仅供查看与停用，SAML 登录尚未开放。
           </p>

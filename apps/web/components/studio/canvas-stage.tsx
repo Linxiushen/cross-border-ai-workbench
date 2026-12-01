@@ -201,14 +201,14 @@ export function CanvasStage({
       }`}
       style={{
         backgroundImage: checker
-          ? `linear-gradient(45deg, #EDE9DF 25%, transparent 25%),
-             linear-gradient(-45deg, #EDE9DF 25%, transparent 25%),
-             linear-gradient(45deg, transparent 75%, #EDE9DF 75%),
-             linear-gradient(-45deg, transparent 75%, #EDE9DF 75%)`
-          : 'radial-gradient(circle, rgba(31,30,29,0.06) 1px, transparent 1px)',
+          ? `linear-gradient(45deg, var(--canvas-grid) 25%, transparent 25%),
+             linear-gradient(-45deg, var(--canvas-grid) 25%, transparent 25%),
+             linear-gradient(45deg, transparent 75%, var(--canvas-grid) 75%),
+             linear-gradient(-45deg, transparent 75%, var(--canvas-grid) 75%)`
+          : 'radial-gradient(circle, var(--canvas-grid) 1px, transparent 1px)',
         backgroundSize: checker ? '24px 24px' : '18px 18px',
         backgroundPosition: checker ? '0 0, 0 12px, 12px -12px, -12px 0' : '0 0',
-        backgroundColor: '#FAFAF7',
+        backgroundColor: 'var(--canvas-bg)',
       }}
     >
       {/* Drop 蒙层提示 */}
@@ -226,7 +226,7 @@ export function CanvasStage({
 
       {/* 工作区纸面(白色矩形) */}
       <div
-        className="absolute bg-white shadow-card rounded-sm"
+        className="absolute bg-[#ffffff] shadow-card rounded-sm"
         style={{
           left: paperLeft,
           top: paperTop,

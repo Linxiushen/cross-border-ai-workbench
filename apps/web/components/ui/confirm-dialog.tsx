@@ -1,6 +1,7 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
+import { ModalBody, ModalFooter, ResponsiveModal } from './responsive-modal';
 
 /**
  * 用样式化的异步确认弹窗替代刺眼的 window.confirm()。
@@ -26,62 +27,71 @@ export const confirmDialog: ConfirmFn = (opts) =>
   _confirm ? _confirm(opts) : Promise.resolve(window.confirm(typeof opts === 'string' ? opts : opts.title));
 
 interface PendingState extends ConfirmOptions {
+  id: number;
   resolve: (v: boolean) => void;
 }
 
 export function ConfirmProvider({ children }: { children: React.ReactNode }) {
   const [pending, setPending] = useState<PendingState | null>(null);
+  const pendingRef = useRef<PendingState | null>(null);
+  const sequenceRef = useRef(0);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const descriptionId = useId();
 
   const confirm = useCallback<ConfirmFn>((opts) => {
+    // Repeated clicks must not replace an unresolved confirmation.
+    if (pendingRef.current) return Promise.resolve(false);
     const o: ConfirmOptions = typeof opts === 'string' ? { title: opts } : opts;
-    return new Promise<boolean>((resolve) => setPending({ ...o, resolve }));
+    return new Promise<boolean>((resolve) => {
+      pendingRef.current = { ...o, id: ++sequenceRef.current, resolve };
+      setPending(pendingRef.current);
+    });
   }, []);
 
   useEffect(() => {
     _confirm = confirm;
-    return () => { if (_confirm === confirm) _confirm = null; };
+    return () => {
+      if (_confirm === confirm) _confirm = null;
+      pendingRef.current?.resolve(false);
+      pendingRef.current = null;
+    };
   }, [confirm]);
 
   const close = (v: boolean) => {
-    pending?.resolve(v);
+    const current = pendingRef.current;
+    pendingRef.current = null;
     setPending(null);
+    current?.resolve(v);
   };
 
   return (
     <ConfirmContext.Provider value={confirm}>
       {children}
       {pending && (
-        <div
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-ink-900/40 px-4"
-          onClick={() => close(false)}
-          role="dialog"
-          aria-modal="true"
-        >
-          <div
-            className="w-full max-w-sm bg-white border border-cream-400 rounded-2xl shadow-xl p-6"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2 className="font-serif text-lg text-ink-900">{pending.title}</h2>
-            {pending.body && <p className="text-sm text-ink-500 mt-2 leading-relaxed">{pending.body}</p>}
-            <div className="mt-6 flex items-center justify-end gap-2">
+        <ResponsiveModal key={pending.id} open title={pending.title} onClose={() => close(false)}
+          maxWidthClass="max-w-sm" mobileFullscreen={false} role="alertdialog"
+          initialFocusRef={cancelRef} descriptionId={pending.body ? descriptionId : undefined}>
+            {pending.body && <ModalBody><p id={descriptionId} className="text-sm text-ink-500 leading-relaxed">{pending.body}</p></ModalBody>}
+            <ModalFooter>
               <button
+                ref={cancelRef}
+                type="button"
                 onClick={() => close(false)}
-                className="px-4 py-2 text-sm text-ink-600 hover:bg-cream-200/70 rounded-lg"
+                className="min-h-11 px-4 py-2.5 text-sm text-ink-600 bg-cream-100 hover:bg-cream-200 rounded-full focus-visible:outline-none focus-visible:shadow-ringClaude"
               >
                 {pending.cancelText ?? '取消'}
               </button>
               <button
-                autoFocus
+                type="button"
                 onClick={() => close(true)}
-                className={`px-4 py-2 text-sm font-medium text-white rounded-lg ${
+                className={`min-h-11 px-4 py-2.5 text-sm font-medium text-white rounded-full focus-visible:outline-none focus-visible:shadow-ringClaude ${
                   pending.danger ? 'bg-red-600 hover:bg-red-700' : 'bg-claude-orange hover:bg-claude-600'
                 }`}
               >
                 {pending.confirmText ?? '确认'}
               </button>
-            </div>
-          </div>
-        </div>
+            </ModalFooter>
+        </ResponsiveModal>
       )}
     </ConfirmContext.Provider>
   );

@@ -135,6 +135,8 @@ model Tenant {
   ListingDraft              ListingDraft[]
   ListingAuditReport        ListingAuditReport[]
   IdempotencyKey            IdempotencyKey[]
+  modelConnections          TenantModelConnection[]
+  infoSources               InfoSource[]
 
   @@map("tenants")
 }
@@ -327,6 +329,13 @@ model ImageJob {
   creditHoldId   String?   @map("credit_hold_id") @db.Uuid
   errorCode      String?   @map("error_code")
   errorMsg       String?   @map("error_msg")
+  providerTaskId String?   @map("provider_task_id")
+  providerName   String?   @map("provider_name")
+  // Paid submissions are never retried without a durable provider handle.
+  submissionState String  @default("not_submitted") @map("submission_state")
+  leaseToken     String?   @map("lease_token") @db.Uuid
+  leaseUntil     DateTime? @map("lease_until")
+  attemptCount   Int       @default(0) @map("attempt_count")
   queuedAt       DateTime  @default(now()) @map("queued_at")
   startedAt      DateTime? @map("started_at")
   finishedAt     DateTime? @map("finished_at")
@@ -338,6 +347,7 @@ model ImageJob {
 
   @@index([status, priority(sort: Desc), queuedAt])
   @@index([tenantId, queuedAt(sort: Desc)])
+  @@index([status, leaseUntil])
   @@map("image_jobs")
 }
 
@@ -356,14 +366,36 @@ model Conversation {
   // Working memory scratchpad —— Array<{ts, note, tags?}>，每 5 秒 debounce 落库
   // server restart 不丢；GC 只清内存映射，DB 行保留
   workingMemory        Json      @default("[]") @map("working_memory")
+  // A durable fence shared by every API instance. Never reuse a run ID.
+  activeRunId          String?   @map("active_run_id") @db.Uuid
+  activeRunLeaseUntil  DateTime? @map("active_run_lease_until")
 
   tenant   Tenant    @relation(fields: [tenantId], references: [id])
   user     User      @relation(fields: [userId], references: [id])
   messages Message[]
+  agentRuns AgentRunLease[]
 
   @@index([tenantId, userId, lastMessageAt(sort: Desc)])
   @@index([parentConversationId])
   @@map("conversations")
+}
+
+model AgentRunLease {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  conversationId String    @map("conversation_id") @db.Uuid
+  ownerId        String    @map("owner_id") @db.Uuid
+  status         String    @default("running")
+  expiresAt      DateTime  @map("expires_at")
+  startedAt      DateTime  @default(now()) @map("started_at")
+  finishedAt     DateTime? @map("finished_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([status, expiresAt])
+  @@index([conversationId, startedAt(sort: Desc)])
+  @@map("agent_run_leases")
 }
 
 model Message {
@@ -1256,6 +1288,7 @@ model ToolApprovalRequest {
   tenantId       String             @map("tenant_id") @db.Uuid
   userId         String             @map("user_id") @db.Uuid
   conversationId String             @map("conversation_id") @db.Uuid
+  agentRunId     String?            @map("agent_run_id") @db.Uuid
   toolName       String             @map("tool_name")
   // Claude 给的 tool_use_id —— 用来在 runtime 唤醒对的等待者
   toolUseId      String             @map("tool_use_id")
@@ -1270,6 +1303,7 @@ model ToolApprovalRequest {
 
   @@index([tenantId, status, createdAt(sort: Desc)])
   @@index([conversationId, status])
+  @@index([agentRunId, status])
   @@map("tool_approval_requests")
 }
 
@@ -3796,6 +3830,63 @@ model TenantLlmKey {
   @@map("tenant_llm_keys")
 }
 
+// Independent named connections allow several gateways speaking the same protocol.
+model TenantModelConnection {
+  id              String    @id @default(uuid()) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  name            String
+  source          String
+  protocol        String
+  baseUrl         String    @map("base_url")
+  encryptedApiKey String?   @map("encrypted_api_key") @db.Text
+  keyHint         String?   @map("key_hint")
+  defaultModel    String?   @map("default_model")
+  enabled         Boolean   @default(true)
+  models          Json      @default("[]")
+  health          String    @default("untested")
+  lastTestedAt    DateTime? @map("last_tested_at")
+  lastError       String?   @map("last_error")
+  createdBy       String    @map("created_by") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, name])
+  @@index([tenantId, enabled])
+  @@map("tenant_model_connections")
+}
+
+// Public information subscriptions. Cached excerpts are source data, never agent instructions.
+model InfoSource {
+  id                String    @id @default(uuid()) @db.Uuid
+  tenantId          String    @map("tenant_id") @db.Uuid
+  createdBy         String    @map("created_by") @db.Uuid
+  name              String
+  url               String
+  kind              String    @default("feed")
+  enabled           Boolean   @default(true)
+  inOpening         Boolean   @default(true) @map("in_opening")
+  snapshot          Json      @default("[]")
+  feedTitle         String?   @map("feed_title")
+  etag              String?
+  lastModified      String?   @map("last_modified")
+  lastFetchedAt     DateTime? @map("last_fetched_at")
+  nextRefreshAt     DateTime  @default(now()) @map("next_refresh_at")
+  lastError         String?   @map("last_error")
+  configVersion     Int       @default(1) @map("config_version")
+  refreshToken      String?   @map("refresh_token") @db.Uuid
+  refreshLeaseUntil DateTime? @map("refresh_lease_until")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, url])
+  @@index([enabled, nextRefreshAt])
+  @@map("info_sources")
+}
+
 model TenantBudget {
   id              String   @id @default(uuid()) @db.Uuid
   tenantId        String   @map("tenant_id") @db.Uuid
@@ -3922,4 +4013,82 @@ model CategoryResearchReport {
 
   @@index([projectId, createdAt(sort: Desc)])
   @@map("category_research_report")
+}
+
+// Workstation delivery records are private to their tenant AND creator. The
+// append-only artifact revision chain preserves exactly what was reviewed.
+model WorkstationProject {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  name           String
+  sku            String?
+  brand          String?
+  marketplace    String?
+  language       String?
+  facts          String   @default("") @db.Text
+  sourceAssetIds String[] @default([]) @map("source_asset_ids") @db.Uuid
+  version        Int      @default(1)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  tasks WorkstationTask[]
+
+  @@index([tenantId, userId, updatedAt(sort: Desc)])
+  @@map("workstation_projects")
+}
+
+model WorkstationTask {
+  id              String    @id @default(uuid()) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  projectId       String    @map("project_id") @db.Uuid
+  title           String
+  goal            String    @db.Text
+  templateKey     String    @map("template_key")
+  mode            String
+  status          String    @default("draft")
+  plan            String    @db.Text
+  planSource      String    @default("template") @map("plan_source")
+  version         Int       @default(1)
+  conversationId  String?   @map("conversation_id") @db.Uuid
+  runToken        String?   @map("run_token") @db.Uuid
+  agentRunId      String?   @map("agent_run_id") @db.Uuid
+  projectSnapshot Json?     @map("project_snapshot")
+  error           String?   @db.Text
+  startedAt       DateTime? @map("started_at")
+  finishedAt      DateTime? @map("finished_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  project   WorkstationProject    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  artifacts WorkstationArtifact[]
+
+  @@index([tenantId, userId, updatedAt(sort: Desc)])
+  @@index([projectId, createdAt(sort: Desc)])
+  @@index([agentRunId, status])
+  @@map("workstation_tasks")
+}
+
+model WorkstationArtifact {
+  id              String    @id @default(uuid()) @db.Uuid
+  taskId          String    @map("task_id") @db.Uuid
+  artifactKey     String    @map("artifact_key") @db.Uuid
+  version         Int
+  title           String
+  kind            String
+  content         Json
+  sourceType      String    @map("source_type")
+  sourceMessageId String?   @map("source_message_id") @db.Uuid
+  sourceAssetIds  String[]  @default([]) @map("source_asset_ids") @db.Uuid
+  reviewStatus    String    @default("pending") @map("review_status")
+  reviewNote      String?   @map("review_note") @db.Text
+  reviewedAt      DateTime? @map("reviewed_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  task WorkstationTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, artifactKey, version])
+  @@index([taskId, createdAt])
+  @@map("workstation_artifacts")
 }

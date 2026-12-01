@@ -3,7 +3,7 @@
  *
  * Covers the full auth onboarding path:
  *   1. POST /auth/register via the registration form
- *   2. Land on /chat (the post-register destination)
+ *   2. Land on /workstation (the post-register destination)
  *   3. Re-login via the login form on a fresh page
  *   4. GET /auth/me returns the same tenantId + email
  *   5. GET /billing/balance returns a credits number (>= 0)
@@ -12,7 +12,7 @@
  * even though playwright.config.ts pins workers=1 today.
  */
 
-import { expect, test } from '@playwright/test';
+import { expect, test } from './_fixtures';
 import {
   API_BASE_URL,
   ACCESS_KEY,
@@ -24,7 +24,7 @@ import {
 const PASSWORD = 'testpass1234';
 
 test.describe('auth', () => {
-  test('register form → /chat → tokens persisted', async ({ page }) => {
+  test('register form → /workstation → tokens persisted', async ({ page }) => {
     const email = uniqueEmail('auth-reg');
 
     await page.goto('/register');
@@ -34,7 +34,7 @@ test.describe('auth', () => {
     await page.locator('input[type=password]').fill(PASSWORD);
     await page.locator('button[type=submit]').click();
 
-    await page.waitForURL('**/chat', { timeout: 20_000 });
+    await page.waitForURL('**/workstation', { timeout: 20_000 });
 
     // Tokens must be present in localStorage under the canonical keys.
     const access = await page.evaluate((k) => window.localStorage.getItem(k), ACCESS_KEY);
@@ -43,7 +43,7 @@ test.describe('auth', () => {
     expect(refresh).toBeTruthy();
   });
 
-  test('login form (existing user) → /chat', async ({ page, request }) => {
+  test('login form (existing user) → /workstation', async ({ page, request }) => {
     const email = uniqueEmail('auth-login');
 
     // Provision the user via the API first so we exercise the login form,
@@ -58,7 +58,7 @@ test.describe('auth', () => {
     await page.locator('input[type=password]').fill(PASSWORD);
     await page.locator('button[type=submit]').click();
 
-    await page.waitForURL('**/chat', { timeout: 20_000 });
+    await page.waitForURL('**/workstation', { timeout: 20_000 });
     // Greeting strings vary by locale; just confirm we left /login.
     expect(page.url()).not.toContain('/login');
   });
@@ -116,8 +116,8 @@ test.describe('auth', () => {
     await page.locator('input[type=password]').fill(PASSWORD);
     await page.locator('button[type=submit]').click();
     // Browser-native validation may block submission, or server may 400.
-    // Either way the URL must not advance to /chat.
+    // Either way the form must remain on /register.
     await page.waitForTimeout(1_000);
-    expect(page.url()).not.toContain('/chat');
+    await expect(page).toHaveURL(/\/register\/?$/);
   });
 });

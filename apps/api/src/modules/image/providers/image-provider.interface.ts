@@ -46,6 +46,12 @@ export interface GenerateRequest {
   jobId: string;
   featureCode: FeatureCode;
   inputs: ImageGenInputs;
+  /** Durable provider handle: reconciliation must query, never submit again. */
+  providerTaskId?: string;
+  /** The provider that issued providerTaskId; a router must not reassign it. */
+  providerName?: string;
+  onSubmitted?: (id: string, provider: string) => Promise<void>;
+  signal?: AbortSignal;
 }
 
 export interface GenerateResult {
@@ -75,8 +81,15 @@ export interface ImageGenerationProvider {
   generate(req: GenerateRequest): Promise<GenerateResult>;
   /** 估算耗时（秒），用于排队提示 */
   estimateSeconds(featureCode: FeatureCode): number;
+  validateRequest?(req: GenerateRequest): void | Promise<void>;
   /** 启动时检查依赖（API key 是否设置 / 服务是否可达） */
   healthCheck?(): Promise<{ ok: boolean; detail?: string }>;
 }
 
 export const IMAGE_PROVIDER = Symbol('IMAGE_PROVIDER');
+
+/** Only a verified vendor terminal failure permits releasing the reservation
+ * after a generation POST. Timeouts/network errors are deliberately untagged. */
+export class ImageProviderTerminalError extends Error {
+  readonly code = 'PROVIDER_TASK_FAILED';
+}

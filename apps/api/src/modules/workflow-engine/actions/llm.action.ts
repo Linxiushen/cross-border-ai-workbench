@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { ActionContext, ActionResult, WorkflowAction } from '../types';
 import { StructuredOutputService } from '../../structured/structured-output.service';
+import { workflowModelContext } from '../model-context';
 
 /**
  * Agentic LLM 节点 —— 把 LLM 能力做成可编排的 DAG 节点,复用 StructuredOutputService
@@ -44,8 +45,7 @@ export class LlmClassifyAction implements WorkflowAction {
       user: `类别: ${categories.join(' / ')}\n\n文本:\n"""${String(params.text ?? '')}"""\n\n返回最匹配的类别、置信度(0~1)与简短理由。`,
       schema,
       reasonTag: 'wf_llm_classify',
-      tenantId: ctx.tenantId,
-      userId: ctx.userId,
+      ...workflowModelContext(params, ctx),
     });
     if (!r.ok) throw new Error(`llm_classify 失败: ${r.error}`);
     // 规整:若模型返回的类别不在列表里,取最接近(包含)或第一个
@@ -81,8 +81,7 @@ export class LlmExtractAction implements WorkflowAction {
       user: `要抽取的字段:\n${fieldDoc}\n\n文本:\n"""${String(params.text ?? '')}"""`,
       schema,
       reasonTag: 'wf_llm_extract',
-      tenantId: ctx.tenantId,
-      userId: ctx.userId,
+      ...workflowModelContext(params, ctx),
     });
     if (!r.ok) throw new Error(`llm_extract 失败: ${r.error}`);
     return { outputs: { fields: r.data, ...r.data }, summary: `抽取 ${fields.length} 字段` };
@@ -108,8 +107,7 @@ export class LlmScoreAction implements WorkflowAction {
       user: `评分标准:\n${String(params.rubric ?? '')}\n\n内容:\n"""${String(params.text ?? '')}"""`,
       schema,
       reasonTag: 'wf_llm_score',
-      tenantId: ctx.tenantId,
-      userId: ctx.userId,
+      ...workflowModelContext(params, ctx),
     });
     if (!r.ok) throw new Error(`llm_score 失败: ${r.error}`);
     return { outputs: { score: r.data.score, reason: r.data.reason }, summary: `score ${r.data.score}` };
@@ -136,8 +134,7 @@ export class LlmGenerateAction implements WorkflowAction {
       schema,
       maxRetries: 1,
       reasonTag: 'wf_llm_generate',
-      tenantId: ctx.tenantId,
-      userId: ctx.userId,
+      ...workflowModelContext(params, ctx),
     });
     if (!r.ok) throw new Error(`llm_generate 失败: ${r.error}`);
     return { outputs: { text: r.data.text }, summary: `生成 ${r.data.text.length} 字` };
@@ -165,8 +162,7 @@ export class CriticAction implements WorkflowAction {
       user: `审查标准: ${String(params.rubric ?? '合规性、专业质量、事实准确')}\n\n内容:\n"""${String(params.content ?? '')}"""`,
       schema,
       reasonTag: 'wf_critic',
-      tenantId: ctx.tenantId,
-      userId: ctx.userId,
+      ...workflowModelContext(params, ctx),
     });
     if (!r.ok) throw new Error(`critic 失败: ${r.error}`);
     const pass = r.data.score >= threshold;
@@ -197,8 +193,7 @@ export class SummarizeAction implements WorkflowAction {
       user: `原文:\n"""${String(params.text ?? '')}"""`,
       schema,
       reasonTag: 'wf_summarize',
-      tenantId: ctx.tenantId,
-      userId: ctx.userId,
+      ...workflowModelContext(params, ctx),
     });
     if (!r.ok) throw new Error(`summarize 失败: ${r.error}`);
     return { outputs: { summary: r.data.summary }, summary: `摘要 ${r.data.summary.length} 字` };

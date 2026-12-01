@@ -14,6 +14,12 @@ export interface MCPToolContext {
   tenantId: string;
   userId: string;
   conversationId?: string;
+  /** Inherited only from a server-owned Agent execution. */
+  agentRunId?: string;
+  assertRunActive?: () => Promise<void>;
+  signal?: AbortSignal;
+  modelConnectionId?: string;
+  modelId?: string;
   /** 累计积分预扣 */
   trackCreditUsage?: (amount: number, reason: string) => Promise<void>;
   /** 用于工具内部 emit 进度事件给前端流 */
@@ -84,6 +90,8 @@ export interface MCPToolDefinition {
  *                   with "~" and append "(estimate; basis: …)".
  *   mixed         — output is a blend of the above (e.g. real catalog + LLM
  *                   estimates). `breakdown` field SHOULD detail each piece.
+ *   unknown       — the tool did not declare its source. Data is unverified;
+ *                   execution success alone does not establish authenticity.
  */
 export type ProvenanceSource =
   | 'real'
@@ -91,11 +99,12 @@ export type ProvenanceSource =
   | 'seeded_demo'
   | 'synthetic'
   | 'estimated'
-  | 'mixed';
+  | 'mixed'
+  | 'unknown';
 
 export interface ProvenanceTag {
   source: ProvenanceSource;
-  /** ISO8601 of when the underlying data was fetched / computed. Required for real & cached_real. */
+  /** ISO8601 of the underlying data's acquisition/computation, when known. Never infer from execution/cache time. */
   freshness?: string;
   /** Tool's self-reported certainty (0..1). For 'estimated' this is the LLM/heuristic confidence. */
   confidence?: number;
@@ -121,7 +130,7 @@ export interface MCPToolResult {
   creditsCharged?: number;
   /**
    * 数据来源标签 —— 让 LLM 和 UI 区分真实 / 缓存 / 演示 / 合成 / 估算数据。
-   * 缺省时 dispatcher 会按 'real' 处理（只适合明显的真实写库/真实集成调用）。
+   * 缺省时 dispatcher 会按 'unknown' 处理；成功执行不能证明数据来源真实。
    * 任何用 Math.random / hash-based synth 的工具必须显式声明 source:'synthetic'。
    */
   provenance?: ProvenanceTag;
@@ -134,10 +143,13 @@ export interface MCPTool {
 
 /** Agent runtime → 前端的 SSE 事件类型（参考 Anthropic streaming + Vercel AI SDK 6） */
 export type AgentEvent =
+  | { type: 'context_window'; estimatedInputTokens: number; inputLimitTokens: number; omittedTurns: number; historyTruncated?: boolean; compactedToolResults: number; omittedEvidence: number }
+  | { type: 'model_resolved'; connectionId: string; connectionName: string; modelId: string; protocol: string }
+  | { type: 'model_usage'; connectionId: string; modelId: string; tokensIn: number; tokensOut: number; costKnown: false }
   | { type: 'message_start'; messageId: string }
   | { type: 'thinking_delta'; delta: string }
   | { type: 'text_delta'; delta: string }
-  | { type: 'plan'; steps: Array<{ id: string; tool: string; dependsOn?: string[]; intent?: string }> }
+  | { type: 'plan'; mode?: 'append'; steps: Array<{ id: string; tool: string; dependsOn?: string[]; intent?: string }> }
   | { type: 'plan_step_status'; stepId: string; status: 'pending' | 'running' | 'done' | 'skipped' | 'failed'; toolUseId?: string; durationMs?: number }
   | { type: 'tool_use_start'; toolUseId: string; stepId?: string; name: string; partialInput?: any }
   | { type: 'tool_use_input_delta'; toolUseId: string; partialJson: string }
@@ -148,7 +160,7 @@ export type AgentEvent =
    * `image` 是缩放压缩后的 jpeg data URL,**只给前端看,绝不回灌给模型**(不进上下文)。
    */
   | { type: 'browser_frame'; sessionId: string; url: string; title: string; action: string; image: string }
-  | { type: 'tool_approval_request'; toolUseId: string; toolName: string; input: any; approvalId: string; reason?: string }
+  | { type: 'tool_approval_request'; toolUseId: string; toolName: string; input: any; approvalId: string; reason?: string; expiresAt?: string }
   | { type: 'tool_result'; toolUseId: string; output: any; artifacts?: any[]; durationMs: number; cacheHit?: boolean; provenance?: ProvenanceTag }
   | { type: 'tool_error'; toolUseId: string; error: string }
   | { type: 'credit_used'; amount: number; balance: number }

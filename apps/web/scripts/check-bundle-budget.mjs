@@ -1,205 +1,186 @@
 #!/usr/bin/env node
-/* eslint-disable no-console */
-/**
- * check-bundle-budget.mjs
+/** Route-level initial JavaScript budget for a production Next build.
+ * Counts shared chunks and every ancestor layout/template once per page.
+ * gzip is the sum of individually compressed responses, not measured traffic.
  *
- * 在 CI 里运行：解析 `next build` 后产物 (.next/build-manifest.json + .next/app-build-manifest.json)
- * 计算每条路由 First-Load JS 大小，若任何一条超过预算 → 进程退出码 1。
- *
- * Defaults:
- *   - Per-route limit: 250 KB (raw, post-build JS bytes)
- *   - Override via env BUDGET_KB or CLI --budget=300
- *   - Per-route override via env BUDGET_OVERRIDES='{"/admin/slo": 320}'
- *
- * Run:
- *   node scripts/check-bundle-budget.mjs
- *   node scripts/check-bundle-budget.mjs --budget=300 --json=report.json --no-fail
+ * node scripts/check-bundle-budget.mjs --json=.next/bundle-budget.json
+ * node scripts/check-bundle-budget.mjs --budget=200 --raw-budget=650 --no-fail
  */
-
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const webRoot = path.resolve(__dirname, '..');
-const nextDir = path.join(webRoot, '.next');
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const defaultBuildDir = path.resolve(scriptDir, '../.next');
+const defaultConfigPath = path.join(scriptDir, 'bundle-budgets.json');
+const KiB = 1024;
 
-// ─── CLI parsing ─────────────────────────────────────────────────────
-const args = process.argv.slice(2);
-const flag = (name, fallback) => {
-  const m = args.find((a) => a.startsWith(`--${name}=`));
-  return m ? m.slice(name.length + 3) : fallback;
-};
-const hasFlag = (name) => args.includes(`--${name}`);
+function positive(value, label) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) throw new Error(`${label} must be a positive number`);
+  return number;
+}
 
-const BUDGET_KB = Number(flag('budget', process.env.BUDGET_KB ?? '250'));
-const BUDGET_BYTES = BUDGET_KB * 1024;
-const OVERRIDES = (() => {
-  try {
-    return JSON.parse(process.env.BUDGET_OVERRIDES ?? '{}');
-  } catch {
-    return {};
-  }
-})();
-const REPORT_PATH = flag('json', null);
-const DO_FAIL = !hasFlag('no-fail');
-const SHOW_TOP = Number(flag('top', '0')); // 0 = print everything
-
-// ─── small utils ─────────────────────────────────────────────────────
-const fmtKb = (bytes) => (bytes / 1024).toFixed(1) + ' kB';
-const color = (s, code) => (process.stdout.isTTY ? `\x1b[${code}m${s}\x1b[0m` : s);
-const red = (s) => color(s, 31);
-const green = (s) => color(s, 32);
-const yellow = (s) => color(s, 33);
-const dim = (s) => color(s, 90);
-
-async function readJson(p) {
-  try {
-    return JSON.parse(await fs.readFile(p, 'utf8'));
-  } catch (err) {
-    return null;
+async function readJson(file, optional = false) {
+  try { return JSON.parse(await fs.readFile(file, 'utf8')); }
+  catch (error) {
+    if (optional && error.code === 'ENOENT') return null;
+    throw new Error(`Cannot read build input ${path.basename(file)}: ${error.message}`);
   }
 }
 
-async function statSize(rel) {
-  try {
-    const s = await fs.stat(path.join(nextDir, rel));
-    return s.size;
-  } catch {
-    return 0;
-  }
+export function validateBudgets(input) {
+  if (!input || typeof input !== 'object' || !input.defaults || !input.routes || Array.isArray(input.routes)) throw new Error('Invalid bundle budget configuration');
+  const normalize = (value, label) => ({
+    rawKb: positive(value?.rawKb, `${label}.rawKb`),
+    gzipKb: positive(value?.gzipKb, `${label}.gzipKb`),
+  });
+  return {
+    defaults: normalize(input.defaults, 'defaults'),
+    routes: Object.fromEntries(Object.entries(input.routes).map(([route, budget]) => [route, normalize(budget, route)])),
+  };
 }
 
-// ─── main ────────────────────────────────────────────────────────────
-async function main() {
-  console.log(dim('• check-bundle-budget'));
-  console.log(dim(`  budget: ${BUDGET_KB} kB per route (overrides: ${Object.keys(OVERRIDES).length})`));
+function filesFor(value, label) {
+  if (!Array.isArray(value) || value.some((file) => typeof file !== 'string')) throw new Error(`Invalid chunk list: ${label}`);
+  return value;
+}
 
-  const buildManifest = await readJson(path.join(nextDir, 'build-manifest.json'));
-  const appManifest = await readJson(path.join(nextDir, 'app-build-manifest.json'));
+function appRoute(entry) {
+  return '/' + entry.split('/').filter(Boolean).slice(0, -1).filter((part) => !part.startsWith('@') && !/^\(.*\)$/.test(part)).join('/');
+}
 
-  if (!buildManifest && !appManifest) {
-    console.error(red('✗ no .next/build-manifest.json or app-build-manifest.json found'));
-    console.error(red('  run `pnpm --filter @linkfox/web build` first'));
-    process.exit(DO_FAIL ? 2 : 0);
-  }
-
-  // 路由 → chunk 文件列表
-  const routes = new Map();
-
-  if (buildManifest?.pages) {
-    for (const [route, files] of Object.entries(buildManifest.pages)) {
-      routes.set(route, new Set(files));
-    }
-  }
-  if (appManifest?.pages) {
-    for (const [route, files] of Object.entries(appManifest.pages)) {
-      const existing = routes.get(route) ?? new Set();
-      for (const f of files) existing.add(f);
-      routes.set(route, existing);
-    }
-  }
-
-  // 全局共享 chunks（每个页面都会加载）
-  const globalChunks = new Set([
-    ...(buildManifest?.rootMainFiles ?? []),
-    ...(buildManifest?.devFiles ?? []),
+/** Exported for small isolated manifest fixtures; never imports application code. */
+export async function analyzeBundle(buildDir, budgets) {
+  budgets = validateBudgets(budgets);
+  const [build, app, routeMap] = await Promise.all([
+    readJson(path.join(buildDir, 'build-manifest.json'), true),
+    readJson(path.join(buildDir, 'app-build-manifest.json'), true),
+    readJson(path.join(buildDir, 'app-path-routes-manifest.json'), true),
   ]);
+  if (!build && !app) throw new Error('No production build manifest found; build the web app first');
+  if (build && (!build.pages || typeof build.pages !== 'object' || Array.isArray(build.pages))) throw new Error('Invalid build-manifest.json pages');
+  if (app && (!app.pages || typeof app.pages !== 'object' || Array.isArray(app.pages))) throw new Error('Invalid app-build-manifest.json pages');
+  if (routeMap && (typeof routeMap !== 'object' || Array.isArray(routeMap))) throw new Error('Invalid app route mapping');
 
-  // ─── 计算每路由大小 ──
-  const rows = [];
-  for (const [route, files] of routes.entries()) {
-    if (route === '/_app' || route === '/_error' || route === '/_document') continue;
-    const allFiles = new Set([...files, ...globalChunks]);
-    let total = 0;
-    let jsCount = 0;
-    for (const f of allFiles) {
-      if (!f.endsWith('.js')) continue;
-      jsCount += 1;
-      total += await statSize(f);
+  const routes = new Map();
+  const add = (route, files) => {
+    if (typeof route !== 'string' || !route.startsWith('/')) throw new Error('Invalid public route');
+    const chunks = routes.get(route) ?? new Set();
+    for (const file of files) if (file.endsWith('.js')) chunks.add(file);
+    routes.set(route, chunks);
+  };
+
+  // Pages Router uses its own runtime. Do not attach App Router rootMainFiles.
+  if (build) {
+    const common = build.pages['/_app'] ? filesFor(build.pages['/_app'], '/_app') : [];
+    for (const [route, files] of Object.entries(build.pages)) {
+      if (['/_app', '/_document', '/_error', '/404', '/500'].includes(route) || route.startsWith('/api/')) continue;
+      add(route, [...common, ...filesFor(files, route)]);
     }
-    const budget = OVERRIDES[route] ? OVERRIDES[route] * 1024 : BUDGET_BYTES;
-    rows.push({
-      route,
-      bytes: total,
-      kb: total / 1024,
-      jsCount,
-      budget,
-      pct: budget > 0 ? total / budget : 0,
-      over: total > budget,
-    });
   }
 
-  rows.sort((a, b) => b.bytes - a.bytes);
-
-  // ─── 输出表格 ──
-  const display = SHOW_TOP > 0 ? rows.slice(0, SHOW_TOP) : rows;
-  const tableData = display.map((r) => ({
-    route: r.route.length > 50 ? r.route.slice(0, 47) + '...' : r.route,
-    'first-load': fmtKb(r.bytes),
-    budget: fmtKb(r.budget),
-    used: (r.pct * 100).toFixed(0) + '%',
-    chunks: r.jsCount,
-    status: r.over ? red('FAIL') : r.pct > 0.85 ? yellow('WARN') : green('OK'),
-  }));
-
-  console.log('');
-  if (tableData.length === 0) {
-    console.log(yellow('⚠ no routes found in build manifests'));
-  } else {
-    console.table(tableData);
+  if (app) {
+    const shared = build?.rootMainFiles ? filesFor(build.rootMainFiles, 'rootMainFiles') : [];
+    for (const [entry, files] of Object.entries(app.pages)) {
+      // layout/loading/error/route handlers are dependencies, not public pages.
+      if (!entry.endsWith('/page') || entry === '/_not-found/page') continue;
+      const route = routeMap?.[entry] ?? appRoute(entry);
+      const chunks = [...shared, ...filesFor(files, entry)];
+      const segments = entry.split('/').filter(Boolean).slice(0, -1);
+      for (let depth = 0; depth <= segments.length; depth++) {
+        const prefix = '/' + segments.slice(0, depth).join('/');
+        for (const kind of ['layout', 'template']) {
+          const ancestor = `${prefix === '/' ? '' : prefix}/${kind}`;
+          if (app.pages[ancestor]) chunks.push(...filesFor(app.pages[ancestor], ancestor));
+        }
+      }
+      add(route, chunks);
+    }
   }
+  if (!routes.size) throw new Error('No public page routes found in build manifests');
 
-  // ─── 汇总 ──
-  const overs = rows.filter((r) => r.over);
-  const warns = rows.filter((r) => !r.over && r.pct > 0.85);
-  const totalBytes = rows.reduce((s, r) => s + r.bytes, 0);
-
-  console.log('');
-  console.log(dim('─'.repeat(60)));
-  console.log(`Routes total: ${rows.length}    Sum bytes: ${fmtKb(totalBytes)}`);
-  console.log(
-    `${green('OK')}: ${rows.length - overs.length - warns.length}    ` +
-      `${yellow('WARN')}: ${warns.length}    ` +
-      `${red('FAIL')}: ${overs.length}`,
-  );
-
-  if (REPORT_PATH) {
-    const out = {
-      budgetKb: BUDGET_KB,
-      overrides: OVERRIDES,
-      routes: rows,
-      summary: {
-        totalRoutes: rows.length,
-        totalBytes,
-        passed: rows.length - overs.length - warns.length,
-        warnings: warns.length,
-        failures: overs.length,
-      },
-      generatedAt: new Date().toISOString(),
+  const assets = new Map();
+  for (const chunks of routes.values()) {
+    for (const file of chunks) {
+      if (assets.has(file)) continue;
+      const absolute = path.resolve(buildDir, file);
+      const relative = path.relative(path.resolve(buildDir), absolute);
+      if (relative.startsWith('..') || path.isAbsolute(relative) || file.includes('\\')) throw new Error(`Invalid chunk path: ${file}`);
+      // Missing assets are a broken build, never a zero-byte passing result.
+      const content = await fs.readFile(absolute);
+      assets.set(file, { rawBytes: content.length, gzipBytes: gzipSync(content).length });
+    }
+  }
+  const rows = [...routes].map(([route, files]) => {
+    const budget = budgets.routes[route] ?? budgets.defaults;
+    let rawBytes = 0;
+    let gzipBytes = 0;
+    for (const file of files) {
+      const size = assets.get(file);
+      rawBytes += size.rawBytes;
+      gzipBytes += size.gzipBytes;
+    }
+    const rawLimit = budget.rawKb * KiB;
+    const gzipLimit = budget.gzipKb * KiB;
+    return {
+      route, rawBytes, gzipBytes, jsCount: files.size,
+      budget: { rawBytes: rawLimit, gzipBytes: gzipLimit },
+      rawOver: rawBytes > rawLimit, gzipOver: gzipBytes > gzipLimit,
+      over: rawBytes > rawLimit || gzipBytes > gzipLimit,
+      files: [...files].sort(),
     };
-    await fs.writeFile(REPORT_PATH, JSON.stringify(out, null, 2), 'utf8');
-    console.log(dim(`  → wrote ${REPORT_PATH}`));
-  }
-
-  if (overs.length > 0) {
-    console.log('');
-    console.log(red(`✗ ${overs.length} route(s) exceed the ${BUDGET_KB} kB First-Load budget:`));
-    for (const r of overs) {
-      console.log(
-        red(`  • ${r.route}: ${fmtKb(r.bytes)} > ${fmtKb(r.budget)} (${(r.pct * 100).toFixed(0)}%)`),
-      );
-    }
-    if (DO_FAIL) {
-      process.exit(1);
-    }
-  } else {
-    console.log(green(`✓ all routes under ${BUDGET_KB} kB budget`));
-  }
+  }).sort((a, b) => b.gzipBytes - a.gzipBytes || a.route.localeCompare(b.route));
+  return {
+    metric: 'Initial page JS: shared runtime + ancestor layouts/templates + page; unique chunks per route',
+    gzip: 'Estimated sum of gzip(level 6) for individual JS responses; excludes CSS, images, polyfills and lazy chunks',
+    budgets,
+    routes: rows,
+    summary: {
+      totalRoutes: rows.length, failures: rows.filter((row) => row.over).length,
+      uniqueChunks: assets.size,
+      uniqueRawBytes: [...assets.values()].reduce((sum, size) => sum + size.rawBytes, 0),
+      uniqueGzipBytes: [...assets.values()].reduce((sum, size) => sum + size.gzipBytes, 0),
+    },
+  };
 }
 
-main().catch((err) => {
-  console.error(red('✗ bundle-budget script crashed:'));
-  console.error(err);
-  process.exit(DO_FAIL ? 2 : 0);
-});
+export async function main(args = process.argv.slice(2)) {
+  const flag = (name, fallback) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
+  const config = validateBudgets(await readJson(flag('config', defaultConfigPath)));
+  const rawOverride = flag('raw-budget', process.env.BUDGET_RAW_KB);
+  const gzipOverride = flag('budget', process.env.BUDGET_KB);
+  if (rawOverride !== undefined || gzipOverride !== undefined) {
+    if (rawOverride !== undefined) config.defaults.rawKb = positive(rawOverride, 'raw budget');
+    if (gzipOverride !== undefined) config.defaults.gzipKb = positive(gzipOverride, 'gzip budget');
+    // A CLI global override deliberately replaces the checked-in exceptions.
+    config.routes = {};
+  }
+  if (process.env.BUDGET_OVERRIDES) config.routes = { ...config.routes, ...JSON.parse(process.env.BUDGET_OVERRIDES) };
+  const report = await analyzeBundle(path.resolve(flag('build-dir', defaultBuildDir)), config);
+  const top = Number(flag('top', '16'));
+  if (!Number.isInteger(top) || top < 0) throw new Error('top must be a nonnegative integer');
+  const rows = top ? report.routes.slice(0, top) : report.routes;
+  const kb = (bytes) => `${(bytes / KiB).toFixed(1)} KiB`;
+  console.table(rows.map((row) => ({
+    route: row.route, raw: kb(row.rawBytes), 'raw limit': kb(row.budget.rawBytes),
+    gzip: kb(row.gzipBytes), 'gzip limit': kb(row.budget.gzipBytes),
+    chunks: row.jsCount, status: row.over ? 'FAIL' : 'OK',
+  })));
+  console.log(`${report.summary.totalRoutes} public pages; ${report.summary.failures} over budget; ${report.summary.uniqueChunks} unique JS chunks.`);
+  console.log(report.gzip);
+  for (const row of report.routes.filter((row) => row.over)) {
+    console.error(`FAIL ${row.route}: raw ${kb(row.rawBytes)} / ${kb(row.budget.rawBytes)}, gzip ${kb(row.gzipBytes)} / ${kb(row.budget.gzipBytes)}`);
+  }
+  const output = flag('json');
+  if (output) await fs.writeFile(output, JSON.stringify({ ...report, generatedAt: new Date().toISOString() }, null, 2) + '\n');
+  return report.summary.failures && !args.includes('--no-fail') ? 1 : 0;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().then((code) => { process.exitCode = code; }).catch((error) => {
+    console.error(`Bundle budget check failed: ${error.message}`);
+    process.exitCode = 2;
+  });
+}

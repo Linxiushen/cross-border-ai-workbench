@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ActionContext, ActionResult, WorkflowAction } from '../types';
+import { abortableDelay } from '../../../common/abortable';
 
 /**
  * sleep action —— 单纯等待 N 秒。
@@ -15,9 +16,9 @@ export class SleepAction implements WorkflowAction {
     seconds: { type: 'integer', required: true, description: '等待秒数 (1..300)' },
   };
 
-  async execute(params: Record<string, any>, _ctx: ActionContext): Promise<ActionResult> {
+  async execute(params: Record<string, any>, ctx: ActionContext): Promise<ActionResult> {
     const sec = Math.min(Math.max(Number(params.seconds) || 1, 1), 300);
-    await new Promise((r) => setTimeout(r, sec * 1000));
+    await abortableDelay(sec * 1000, ctx.signal);
     return { outputs: { slept_sec: sec }, summary: `slept ${sec}s` };
   }
 }

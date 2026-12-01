@@ -30,7 +30,13 @@ export class WorkflowController {
     return this.registry.list().map((a) => ({
       type: a.type,
       description: a.description,
-      paramsSchema: a.paramsSchema,
+      paramsSchema: {
+        ...a.paramsSchema,
+        ...(['agent_loop', 'agent_converse', 'llm_classify', 'llm_extract', 'llm_score', 'llm_generate', 'critic', 'summarize', 'plan', 'llm_route', 'reflect'].includes(a.type) ? {
+          connectionId: { type: 'string', required: false, description: '租户模型网关连接 ID；留空继承工作流配置' },
+          modelId: { type: 'string', required: false, description: '网关模型 ID；留空使用连接默认模型' },
+        } : {}),
+      },
       avgDurationSec: (a as any).avgDurationSec ?? 1,
     }));
   }
@@ -57,7 +63,7 @@ export class WorkflowController {
     @CurrentUser() user: AuthUser,
     @Body() body: { name: string; description?: string; definition: WorkflowDefinition },
   ) {
-    return this.svc.create({ tenantId: user.tenantId, userId: user.userId, ...body });
+    return this.svc.create({ name: body.name, description: body.description, definition: body.definition, tenantId: user.tenantId, userId: user.userId });
   }
 
   @Put(':id/definition')

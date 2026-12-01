@@ -25,7 +25,7 @@ import type { CrReportData } from '@/lib/api';
 
 // 品牌橙打头的离散色盘,堆叠/分类图轮转取色
 const PALETTE = [
-  '#CC785C', '#6B8E9E', '#C2A878', '#7FA889', '#9B7EBD',
+  '#9383BC', '#6B8E9E', '#C2A878', '#7FA889', '#9B7EBD',
   '#D98E73', '#5C8AA8', '#B5896B', '#8AA06F', '#C77E9E',
   '#8C9BAE', '#B0976B',
 ];
@@ -56,17 +56,17 @@ function MonthlyTrendChart({ data }: { data: CrReportData['monthlyTrend'] }) {
   return (
     <ResponsiveContainer width="100%" height={260}>
       <ComposedChart data={data} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
-        <CartesianGrid strokeDasharray="3 3" stroke="#ece7df" />
-        <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-        <YAxis yAxisId="rev" tickFormatter={fmtUsd} tick={{ fontSize: 11 }} width={56} />
-        <YAxis yAxisId="units" orientation="right" tick={{ fontSize: 11 }} width={48} />
+        <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--border))" />
+        <XAxis dataKey="month" tick={{ fontSize: 11, fill: 'rgb(var(--fg-muted))' }} />
+        <YAxis yAxisId="rev" tickFormatter={fmtUsd} tick={{ fontSize: 11, fill: 'rgb(var(--fg-muted))' }} width={56} />
+        <YAxis yAxisId="units" orientation="right" tick={{ fontSize: 11, fill: 'rgb(var(--fg-muted))' }} width={48} />
         <Tooltip
           formatter={(v: any, name: any) => (name === '销售额' ? fmtUsd(Number(v)) : `${v}`)}
           labelStyle={{ fontSize: 12 }}
-          contentStyle={{ fontSize: 12, borderRadius: 8, border: '1px solid #ece7df' }}
+          contentStyle={{ fontSize: 12, borderRadius: 8, background: 'rgb(var(--bg-elev))', color: 'rgb(var(--fg))', border: '1px solid rgb(var(--border))' }}
         />
         <Legend wrapperStyle={{ fontSize: 12 }} />
-        <Area yAxisId="rev" type="monotone" dataKey="revenue" name="销售额" stroke="#CC785C" fill="#CC785C" fillOpacity={0.18} strokeWidth={2} />
+        <Area yAxisId="rev" type="monotone" dataKey="revenue" name="销售额" stroke="#9383BC" fill="#9383BC" fillOpacity={0.18} strokeWidth={2} />
         <Line yAxisId="units" type="monotone" dataKey="units" name="销量" stroke="#6B8E9E" strokeWidth={2} dot={false} />
       </ComposedChart>
     </ResponsiveContainer>
@@ -83,17 +83,17 @@ function BrandConcentrationChart({ data }: { data: CrReportData['quarterly'] }) 
   return (
     <ResponsiveContainer width="100%" height={240}>
       <ComposedChart data={rows} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
-        <CartesianGrid strokeDasharray="3 3" stroke="#ece7df" />
-        <XAxis dataKey="quarter" tick={{ fontSize: 11 }} />
-        <YAxis yAxisId="share" tickFormatter={(v) => `${Math.round(v * 100)}%`} domain={[0, 1]} tick={{ fontSize: 11 }} width={44} />
-        <YAxis yAxisId="brands" orientation="right" tick={{ fontSize: 11 }} width={40} />
+        <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--border))" />
+        <XAxis dataKey="quarter" tick={{ fontSize: 11, fill: 'rgb(var(--fg-muted))' }} />
+        <YAxis yAxisId="share" tickFormatter={(v) => `${Math.round(v * 100)}%`} domain={[0, 1]} tick={{ fontSize: 11, fill: 'rgb(var(--fg-muted))' }} width={44} />
+        <YAxis yAxisId="brands" orientation="right" tick={{ fontSize: 11, fill: 'rgb(var(--fg-muted))' }} width={40} />
         <Tooltip
           formatter={(v: any, name: any) => (name === 'TOP50 份额' ? fmtPct(Number(v)) : `${v} 个`)}
-          contentStyle={{ fontSize: 12, borderRadius: 8, border: '1px solid #ece7df' }}
+          contentStyle={{ fontSize: 12, borderRadius: 8, background: 'rgb(var(--bg-elev))', color: 'rgb(var(--fg))', border: '1px solid rgb(var(--border))' }}
         />
         <Legend wrapperStyle={{ fontSize: 12 }} />
         <Bar yAxisId="brands" dataKey="totalBrands" name="品牌数" fill="#C2A878" fillOpacity={0.55} radius={[4, 4, 0, 0]} barSize={26} />
-        <Line yAxisId="share" type="monotone" dataKey="top50Share" name="TOP50 份额" stroke="#CC785C" strokeWidth={2.5} dot={{ r: 3 }} />
+        <Line yAxisId="share" type="monotone" dataKey="top50Share" name="TOP50 份额" stroke="#9383BC" strokeWidth={2.5} dot={{ r: 3 }} />
       </ComposedChart>
     </ResponsiveContainer>
   );
@@ -148,10 +148,10 @@ function MarketShareChart({ trend }: { trend: CrReportData['marketShareTrend'] }
       </div>
       <ResponsiveContainer width="100%" height={280}>
         <AreaChart data={rows} margin={{ top: 8, right: 12, left: 4, bottom: 0 }} stackOffset="expand">
-          <CartesianGrid strokeDasharray="3 3" stroke="#ece7df" />
-          <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-          <YAxis tickFormatter={(v) => `${Math.round(v * 100)}%`} domain={[0, 1]} tick={{ fontSize: 11 }} width={44} />
-          <Tooltip formatter={(v: any) => fmtPct(Number(v))} contentStyle={{ fontSize: 12, borderRadius: 8, border: '1px solid #ece7df' }} />
+          <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--border))" />
+          <XAxis dataKey="month" tick={{ fontSize: 11, fill: 'rgb(var(--fg-muted))' }} />
+          <YAxis tickFormatter={(v) => `${Math.round(v * 100)}%`} domain={[0, 1]} tick={{ fontSize: 11, fill: 'rgb(var(--fg-muted))' }} width={44} />
+          <Tooltip formatter={(v: any) => fmtPct(Number(v))} contentStyle={{ fontSize: 12, borderRadius: 8, background: 'rgb(var(--bg-elev))', color: 'rgb(var(--fg))', border: '1px solid rgb(var(--border))' }} />
           <Legend wrapperStyle={{ fontSize: 11 }} />
           {keys.map((k, i) => (
             <Area
@@ -178,12 +178,12 @@ function CompetitorsChart({ data }: { data: CrReportData['competitors'] }) {
   return (
     <ResponsiveContainer width="100%" height={h}>
       <BarChart data={rows} layout="vertical" margin={{ top: 4, right: 16, left: 8, bottom: 4 }}>
-        <CartesianGrid strokeDasharray="3 3" stroke="#ece7df" horizontal={false} />
-        <XAxis type="number" tickFormatter={(v) => `${Math.round(v * 100)}%`} tick={{ fontSize: 11 }} />
-        <YAxis type="category" dataKey="brand" width={110} tick={{ fontSize: 11 }} />
+        <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--border))" horizontal={false} />
+        <XAxis type="number" tickFormatter={(v) => `${Math.round(v * 100)}%`} tick={{ fontSize: 11, fill: 'rgb(var(--fg-muted))' }} />
+        <YAxis type="category" dataKey="brand" width={110} tick={{ fontSize: 11, fill: 'rgb(var(--fg-muted))' }} />
         <Tooltip
           formatter={(v: any, name: any) => (name === '市占' ? fmtPct(Number(v)) : fmtUsd(Number(v)))}
-          contentStyle={{ fontSize: 12, borderRadius: 8, border: '1px solid #ece7df' }}
+          contentStyle={{ fontSize: 12, borderRadius: 8, background: 'rgb(var(--bg-elev))', color: 'rgb(var(--fg))', border: '1px solid rgb(var(--border))' }}
         />
         <Bar dataKey="marketShare" name="市占" radius={[0, 4, 4, 0]} barSize={18}>
           {rows.map((_, i) => (
@@ -231,7 +231,7 @@ function NewVsOld({ q }: { q: CrReportData['quarterly'][number] }) {
   const nv = q.newVsOld;
   if (!nv) return <Empty />;
   const rows = [
-    { k: '新品', share: nv.new?.share ?? 0, revenue: nv.new?.revenue ?? 0, asins: nv.new?.asins ?? 0, color: '#CC785C' },
+    { k: '新品', share: nv.new?.share ?? 0, revenue: nv.new?.revenue ?? 0, asins: nv.new?.asins ?? 0, color: '#9383BC' },
     { k: '老品', share: nv.old?.share ?? 0, revenue: nv.old?.revenue ?? 0, asins: nv.old?.asins ?? 0, color: '#6B8E9E' },
   ];
   return (

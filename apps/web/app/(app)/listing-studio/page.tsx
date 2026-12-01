@@ -40,7 +40,7 @@ interface ListingVersion {
   bullets: string[];
   description: string;
   searchTerms: string;
-  attributes?: { rationale?: string; modelTier?: ModelTier; tone?: string } | null;
+  attributes?: { rationale?: string; modelTier?: ModelTier; tone?: string; finalizedAt?: string; externallyPublished?: boolean } | null;
   createdAt?: string;
 }
 
@@ -97,7 +97,7 @@ const STATUS_LABEL: Record<DraftStatus, string> = {
   draft: '草稿',
   generated: '已生成',
   audited: '已审计',
-  published: '已发布',
+  published: '历史状态·待核实',
   archived: '已归档',
 };
 
@@ -204,6 +204,7 @@ function ListingStudioInner() {
   const [generating, setGenerating] = useState(false);
   const [auditing, setAuditing] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   // ── polish state ─────────────────────────────────────────────
   // editable working copy that drives the live preview
@@ -294,11 +295,11 @@ function ListingStudioInner() {
     setEditBullets(v.bullets ?? []);
     setEditDescription(v.description ?? '');
     setEditSearchTerms(v.searchTerms ?? '');
-    // snapshot the loaded version as a "published" baseline for diff if status is published
-    if (detail?.draft.status === 'published') {
+    // Finalization records a local reviewed baseline, never an external publication.
+    if (v.attributes?.finalizedAt) {
       setPublishedSnapshot({
         id: v.id,
-        label: `v${v.versionNo} 已发布`,
+        label: `v${v.versionNo} 本地定稿`,
         at: v.createdAt ?? new Date().toISOString(),
         source: 'publish',
         title: v.title ?? '',
@@ -306,13 +307,13 @@ function ListingStudioInner() {
         description: v.description ?? '',
         searchTerms: v.searchTerms ?? '',
       });
-    }
+    } else setPublishedSnapshot(null);
     // seed highlight terms with seed keywords for inline highlighting
     if (detail?.draft.seedKeywords?.length && !highlightRaw) {
       setHighlightRaw(detail.draft.seedKeywords.join(', '));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detail?.latestVersion?.id, detail?.draft.status]);
+  }, [detail?.latestVersion?.id, detail?.latestVersion?.attributes?.finalizedAt, detail?.draft.status]);
 
   /* ─────────── data loaders ─────────── */
 
@@ -473,46 +474,59 @@ function ListingStudioInner() {
   }
 
   async function handlePublish() {
-    if (!selectedId) return;
+    if (!selectedId || !detail?.latestVersion || dirtyCopy) return;
     setPublishing(true);
-    // optimistic: flip status badge
-    setDetail((prev) =>
-      prev
-        ? { ...prev, draft: { ...prev.draft, status: 'published' as DraftStatus } }
-        : prev,
-    );
     try {
-      await apiJson<{ ok: boolean; listingVersionId: string }>(
-        `/drafts/${selectedId}/publish`,
-        { method: 'POST' },
+      await apiJson<{ finalized: boolean; externallyPublished: false }>(
+        `/drafts/${selectedId}/finalize`,
+        { method: 'POST', body: JSON.stringify({ expectedVersionId: detail.latestVersion.id }) },
       );
-      toast.success('已发布');
+      toast.success('内容已本地定稿；尚未提交至任何店铺');
       await fetchDetail(selectedId);
       fetchDrafts({ reset: true });
     } catch (err: any) {
-      toast.error(`发布失败: ${err.message ?? err}`);
-      // rollback
+      toast.error(`定稿失败: ${err.message ?? err}`);
       await fetchDetail(selectedId);
     } finally {
       setPublishing(false);
     }
   }
 
-  const canGenerate = !!selectedId && !generating;
-  const canAudit = !!detail?.latestVersion && !auditing;
+  async function handleSaveVersion() {
+    if (!selectedId || !detail?.latestVersion || !dirtyCopy) return;
+    setSaving(true);
+    try {
+      await apiJson<ListingVersion>(`/drafts/${selectedId}/versions`, {
+        method: 'POST', body: JSON.stringify({ expectedVersionId: detail.latestVersion.id, title: editTitle, bullets: editBullets, description: editDescription, searchTerms: editSearchTerms }),
+      });
+      toast.success('已保存新版本，请重新审计后定稿');
+      await fetchDetail(selectedId);
+      fetchDrafts({ reset: true });
+    } catch (err: any) { toast.error(`保存失败: ${err.message ?? err}`); }
+    finally { setSaving(false); }
+  }
+
+  const dirtyCopy = !!detail?.latestVersion && (
+    editTitle !== (detail.latestVersion.title ?? '') ||
+    JSON.stringify(editBullets) !== JSON.stringify(detail.latestVersion.bullets ?? []) ||
+    editDescription !== (detail.latestVersion.description ?? '') || editSearchTerms !== (detail.latestVersion.searchTerms ?? '')
+  );
+  const actionBusy = saving || generating || auditing || publishing;
+  const canGenerate = !!selectedId && !actionBusy;
+  const canAudit = !!detail?.latestVersion && !dirtyCopy && !actionBusy;
   const canPublish =
-    !!detail?.latestVersion && detail.draft.status !== 'published' && !publishing;
+    !!detail?.latestVersion && !!detail.latestAudit && !dirtyCopy && !detail.latestVersion.attributes?.finalizedAt && !actionBusy;
 
   /* ─────────── render ─────────── */
 
   return (
-    <main className="px-6 sm:px-10 py-10 max-w-7xl mx-auto">
+    <main className="mx-auto w-full min-w-0 max-w-7xl px-4 py-6 sm:px-7 sm:py-7 xl:px-9 xl:py-8">
       {/* header */}
       <div className="mb-8">
         <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
           AI Listing Studio
         </div>
-        <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">
           AI Listing 工作室
         </h1>
         <p className="text-ink-500 mt-2 text-sm leading-relaxed">
@@ -532,11 +546,15 @@ function ListingStudioInner() {
           forceShow
           className="mt-4"
         />
+        {detail?.latestVersion && <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-cream-400 bg-white p-3 text-xs text-ink-600">
+          <span className="flex-1">{detail.latestVersion.attributes?.finalizedAt ? '当前版本已本地定稿，未提交至店铺。编辑后需另存新版本并重新审计。' : '编辑 → 保存新版本 → 审计 → 本地定稿；外部店铺发布尚未接通。'}</span>
+          <button onClick={() => void handleSaveVersion()} disabled={!dirtyCopy || actionBusy} className="rounded-lg border border-ink-200 px-3 py-1.5 text-ink-900 disabled:opacity-50">{saving ? '保存中…' : '保存编辑为新版本'}</button>
+        </div>}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-12">
         {/* LEFT (4/12): create form + drafts rail */}
-        <section className="space-y-6 lg:col-span-4">
+        <section className="min-w-0 space-y-6 xl:col-span-4">
           <CreateDraftForm
             marketplace={marketplace}
             setMarketplace={setMarketplace}
@@ -567,7 +585,7 @@ function ListingStudioInner() {
         </section>
 
         {/* CENTER (5/12): detail / editor */}
-        <section className="lg:col-span-5">
+        <section className="min-w-0 xl:col-span-5">
           {selectedId ? (
             <DraftDetailPanel
               detail={detail}
@@ -617,7 +635,7 @@ function ListingStudioInner() {
         </section>
 
         {/* RIGHT (3/12): live preview + SEO score */}
-        <aside className="lg:col-span-3">
+        <aside className="min-w-0 xl:col-span-3">
           <div className="lg:sticky lg:top-6 space-y-5">
             <MobilePreview
               title={editTitle || detail?.latestVersion?.title || ''}
@@ -1110,7 +1128,7 @@ function DraftDetailPanel(props: {
             className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs rounded-lg font-medium"
             title={!latestVersion ? '需要先生成文案' : undefined}
           >
-            {props.publishing ? '发布中…' : '发布'}
+            {props.publishing ? '定稿中…' : latestVersion?.attributes?.finalizedAt ? '已本地定稿' : '内容定稿'}
           </button>
         </div>
       </div>
@@ -1367,7 +1385,7 @@ function EditorCard(props: {
                   : 'bg-white text-ink-600 border-cream-400 hover:border-ink-300',
               ].join(' ')}
             >
-              {showDiff ? '退出对比' : '对比已发布'}
+              {showDiff ? '退出对比' : '对比本地定稿'}
             </button>
           )}
         </div>
@@ -1554,6 +1572,7 @@ function HighlightTermsCard(props: {
         )}
       </div>
       <textarea
+        aria-label="关键词高亮"
         value={props.raw}
         onChange={(e) => props.setRaw(e.target.value)}
         rows={2}

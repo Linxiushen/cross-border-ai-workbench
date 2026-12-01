@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { JobQueueService } from './job-queue.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AdminGuard } from '../admin/admin.guard';
+import { positiveBigInt } from '../../common/positive-bigint';
 
 @ApiTags('queue')
 @ApiBearerAuth()
@@ -35,7 +36,7 @@ export class QueueController {
   // 单条 replay
   @Post('replay/:id')
   async replay(@Param('id') id: string) {
-    return this.q.replay(BigInt(id));
+    return this.q.replay(positiveBigInt(id));
   }
 
   // 批量 replay 整个 queue 的死信

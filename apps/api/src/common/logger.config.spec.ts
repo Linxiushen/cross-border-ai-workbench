@@ -10,4 +10,9 @@ describe('requestPathForLog', () => {
   it('handles requests without a URL', () => {
     expect(requestPathForLog(undefined)).toBe('/');
   });
+
+  it('does not crash the request logger on a malformed absolute request target', () => {
+    expect(requestPathForLog('http://[invalid-host?access_token=secret'))
+      .toBe('/[invalid-request-target]');
+  });
 });

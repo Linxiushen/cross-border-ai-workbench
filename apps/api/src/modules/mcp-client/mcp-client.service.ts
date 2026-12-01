@@ -1,164 +1,157 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { PrismaService } from '../../common/prisma.service';
+import { Prisma } from '@prisma/client';
 import type { McpServerConnection } from '@prisma/client';
+import { createHash } from 'node:crypto';
+import { PrismaService } from '../../common/prisma.service';
+import { GatewayHttpService } from '../model-gateway/gateway-http.service';
+import { GatewaySecretsService } from '../model-gateway/gateway-secrets.service';
 import { CreateMcpServerDto, UpdateMcpServerDto } from './dto/mcp-client.dto';
-import { assertPublicHttpUrl, callRemoteTool, connectAndListTools, McpCallResult, RemoteMcpTool } from './mcp-protocol';
+import { assertPublicHttpUrl, callRemoteTool, connectAndListTools, McpCallResult, McpClientError, parseRemoteTool, RemoteMcpTool } from './mcp-protocol';
+import { validateToolArguments } from './tool-arguments';
 
-/**
- * McpClientService —— 让租户登记**外部 MCP server**，我们去连它(streamable-HTTP)、
- * 缓存它的工具清单、并在 Agent 调用时代理 tools/call。
- *
- * 安全：URL 做 SSRF 校验(只允许公网 http(s))；authHeader 原样作为 Authorization 头(同 custom-mcp 口径)。
- * 性能：工具清单**缓存在 DB**(connect/test 时刷新)，DynamicTools 每轮读缓存而非联网 list。
- */
+const CREDENTIAL_PREFIX = 'mcp:v1:';
+const SAFE_ERROR_PREFIX = 'mcp-safe:v1:';
+const EMPTY_CACHE = { tools: Prisma.DbNull, serverInfo: Prisma.DbNull, toolCount: 0, lastConnectedAt: null };
+
+/** Real MCP discovery/calls, scoped to a tenant. Metadata is a cache, never a connection claim. */
 @Injectable()
 export class McpClientService {
   private readonly logger = new Logger(McpClientService.name);
-  /** 平台内置 MCP（env 配置，如 SellerSprite）工具清单的内存缓存 —— 避免每轮对话都联网 list。 */
-  private builtinCache: { tools: RemoteMcpTool[]; at: number } | null = null;
+  private builtinCache: { url: string; tools: RemoteMcpTool[]; at: number } | null = null;
+  constructor(private readonly prisma: PrismaService, private readonly http: GatewayHttpService, private readonly secrets: GatewaySecretsService) {}
 
-  constructor(private readonly prisma: PrismaService) {}
-
-  // ─────────────────────── 平台内置 MCP（env 驱动，对所有租户开放）───────────────────────
-
-  /** 当前内置 MCP 数据源。现指向 SELLERSPRITE_MCP_URL（卖家精灵）。未配置则返回 null。 */
   async builtinTools(): Promise<{ prefix: string; label: string; tools: RemoteMcpTool[] } | null> {
     const url = process.env.SELLERSPRITE_MCP_URL?.trim();
     if (!url) return null;
     return { prefix: 'ss', label: 'SellerSprite 卖家精灵', tools: await this.builtinList(url) };
   }
 
-  /** Agent 调用内置 MCP 工具（URL 来自 env）。 */
-  async callBuiltinTool(remoteToolName: string, args: Record<string, unknown>): Promise<McpCallResult> {
+  async callBuiltinTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<McpCallResult> {
     const url = process.env.SELLERSPRITE_MCP_URL?.trim();
-    if (!url) throw new Error('内置 MCP（SELLERSPRITE_MCP_URL）未配置');
-    return callRemoteTool(url, null, remoteToolName, args ?? {});
+    if (!url) throw new BadRequestException('内置 MCP 未配置');
+    const tool = (await this.builtinList(url)).find((entry) => entry.name === name);
+    if (!tool) throw new BadRequestException('内置 MCP 工具未发现或不可用');
+    validateToolArguments(tool, args);
+    return callRemoteTool(url, null, name, args, { http: this.http, signal });
   }
 
-  /** 连内置 MCP 拉清单（10 分钟内存缓存）；过滤掉 key 失效/过期时返回的占位工具。 */
   private async builtinList(url: string): Promise<RemoteMcpTool[]> {
-    const TTL = 10 * 60 * 1000;
-    if (this.builtinCache && Date.now() - this.builtinCache.at < TTL) return this.builtinCache.tools;
+    if (this.builtinCache?.url === url && Date.now() - this.builtinCache.at < 10 * 60 * 1000) return this.builtinCache.tools;
     try {
-      const { tools } = await connectAndListTools(url);
-      // key 过期/无效时 SellerSprite 只返回一个占位工具(如 secret_expired)，过滤掉,避免污染对话工具集。
-      const real = tools.filter((t) => t?.name && !/secret_expired|expired|invalid|unauthor|过期|未授权|无效/i.test(t.name));
-      if (real.length < tools.length) this.logger.warn(`builtin MCP: 过滤掉 ${tools.length - real.length} 个占位工具(密钥可能已过期)`);
-      this.builtinCache = { tools: real, at: Date.now() };
-      return real;
-    } catch (e: any) {
-      this.logger.warn(`builtin MCP connect failed: ${e?.message ?? e}`);
-      this.builtinCache = { tools: [], at: Date.now() }; // 缓存空,避免每轮重试拖慢对话
-      return [];
+      const { tools } = await connectAndListTools(url, null, { http: this.http });
+      const real = tools.filter((tool) => !/secret_expired|expired|invalid|unauthor|过期|未授权|无效/i.test(tool.name));
+      this.builtinCache = { url, tools: real, at: Date.now() }; return real;
+    } catch {
+      this.logger.warn('Builtin MCP discovery failed; no tools are advertised');
+      this.builtinCache = { url, tools: [], at: Date.now() }; return [];
     }
   }
 
   async list(tenantId: string) {
-    const rows = await this.prisma.mcpServerConnection.findMany({
-      where: { tenantId },
-      orderBy: { createdAt: 'desc' },
-      take: 100,
-    });
+    const rows = await this.prisma.mcpServerConnection.findMany({ where: { tenantId }, orderBy: { createdAt: 'desc' }, take: 100 });
     return rows.map(toPublic);
   }
-
-  async get(tenantId: string, id: string) {
-    return toPublic(await this.require(tenantId, id));
-  }
+  async get(tenantId: string, id: string) { return toPublic(await this.require(tenantId, id)); }
+  async tools(tenantId: string, id: string) { const conn = await this.require(tenantId, id); return { tools: activeTools(conn), status: toPublic(conn).status }; }
 
   async create(tenantId: string, userId: string, dto: CreateMcpServerDto) {
-    assertPublicHttpUrl(dto.url);
-    const transport = dto.transport === 'sse' ? 'sse' : 'streamable_http';
-    const existing = await this.prisma.mcpServerConnection.findUnique({
-      where: { tenantId_name: { tenantId, name: dto.name } },
-    });
-    if (existing) throw new BadRequestException(`已存在同名 MCP 连接 "${dto.name}"`);
-
-    const row = await this.prisma.mcpServerConnection.create({
-      data: {
-        tenantId,
-        name: dto.name,
-        url: dto.url,
-        transport,
-        authHeader: dto.authHeader ?? null,
-        enabled: dto.enabled ?? true,
-        status: 'unknown',
-        createdBy: userId,
-      },
-    });
-    // 创建后立即尝试连一次，把工具清单缓存上（失败不阻断创建，记 error）。
-    await this.refresh(tenantId, row.id).catch(() => {});
+    await this.requireManager(tenantId, userId);
+    this.validateConfig(dto);
+    const name = cleanName(dto.name);
+    await this.ensureNameAvailable(tenantId, name);
+    const row = await this.prisma.mcpServerConnection.create({ data: {
+      tenantId, name, url: dto.url, transport: 'streamable_http', authHeader: this.encryptCredential(dto.authHeader),
+      enabled: dto.enabled ?? true, status: 'unknown', createdBy: userId,
+    } }).catch(friendlyUniqueError);
+    if (row.enabled) await this.refresh(tenantId, row.id);
     return toPublic(await this.require(tenantId, row.id));
   }
 
-  async update(tenantId: string, id: string, dto: UpdateMcpServerDto) {
-    await this.require(tenantId, id);
-    if (dto.url) assertPublicHttpUrl(dto.url);
-    const updated = await this.prisma.mcpServerConnection.update({
-      where: { id },
-      data: {
-        name: dto.name ?? undefined,
-        url: dto.url ?? undefined,
-        transport: dto.transport ? (dto.transport === 'sse' ? 'sse' : 'streamable_http') : undefined,
-        authHeader: dto.authHeader === undefined ? undefined : dto.authHeader || null,
-        enabled: dto.enabled ?? undefined,
-      },
-    });
-    return toPublic(updated);
+  async update(tenantId: string, id: string, userId: string, dto: UpdateMcpServerDto) {
+    await this.requireManager(tenantId, userId);
+    await this.require(tenantId, id); this.validateConfig(dto);
+    const name = dto.name === undefined ? undefined : cleanName(dto.name);
+    if (name) await this.ensureNameAvailable(tenantId, name, id);
+    // Invalidate on every edit. A name-only edit can also race with an in-flight probe.
+    const row = await this.prisma.mcpServerConnection.update({ where: { id }, data: {
+      ...(name !== undefined ? { name } : {}), ...(dto.url !== undefined ? { url: dto.url } : {}),
+      ...(dto.transport !== undefined ? { transport: 'streamable_http' } : {}),
+      ...(dto.authHeader !== undefined ? { authHeader: this.encryptCredential(dto.authHeader) } : {}),
+      ...(dto.enabled !== undefined ? { enabled: dto.enabled } : {}), ...EMPTY_CACHE, status: 'unknown', lastError: null,
+    } }).catch(friendlyUniqueError);
+    return toPublic(row);
+  }
+  async remove(tenantId: string, id: string, userId: string) {
+    await this.requireManager(tenantId, userId); await this.require(tenantId, id);
+    await this.prisma.mcpServerConnection.delete({ where: { id } }); return { deleted: true };
   }
 
-  async remove(tenantId: string, id: string) {
-    await this.require(tenantId, id);
-    await this.prisma.mcpServerConnection.delete({ where: { id } });
-    return { deleted: true };
-  }
-
-  /** 连远端、拉工具清单、写回缓存 + 状态。test 按钮和创建后都走它。 */
   async refresh(tenantId: string, id: string) {
     const conn = await this.require(tenantId, id);
+    if (!conn.enabled) throw new BadRequestException('请先启用该 MCP 连接');
     try {
-      const { serverInfo, tools } = await connectAndListTools(conn.url, conn.authHeader);
-      const slim: RemoteMcpTool[] = tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
-      await this.prisma.mcpServerConnection.update({
-        where: { id },
-        data: {
-          status: 'connected',
-          lastError: null,
-          tools: slim as any,
-          toolCount: slim.length,
-          serverInfo: serverInfo as any,
-          lastConnectedAt: new Date(),
-        },
-      });
-      this.logger.log(`mcp-client refresh tenant=${tenantId} name=${conn.name} tools=${slim.length}`);
-      return { ok: true, toolCount: slim.length, serverInfo, tools: slim };
-    } catch (e: any) {
-      const msg = String(e?.message ?? e).slice(0, 400);
-      await this.prisma.mcpServerConnection.update({ where: { id }, data: { status: 'error', lastError: msg } });
-      this.logger.warn(`mcp-client refresh FAILED tenant=${tenantId} name=${conn.name}: ${msg}`);
-      return { ok: false, error: msg, toolCount: 0, tools: [] as RemoteMcpTool[] };
+      this.validateConfig(conn);
+      const result = await connectAndListTools(conn.url, this.decryptCredential(conn.authHeader), { http: this.http });
+      const updated = await this.prisma.mcpServerConnection.updateMany({ where: this.snapshot(conn), data: {
+        status: 'connected', lastError: null, tools: result.tools as any, toolCount: result.tools.length,
+        serverInfo: result.serverInfo as any, lastConnectedAt: new Date(),
+      } });
+      if (!updated.count) return { ok: false, error: '连接配置已更改，请重新测试', tools: [], toolCount: 0 };
+      return { ok: true, tools: result.tools, toolCount: result.tools.length, serverInfo: result.serverInfo };
+    } catch (error) {
+      const message = safeError(error);
+      await this.prisma.mcpServerConnection.updateMany({ where: this.snapshot(conn), data: { ...EMPTY_CACHE, status: 'error', lastError: SAFE_ERROR_PREFIX + message } });
+      return { ok: false, error: message, toolCount: 0, tools: [] as RemoteMcpTool[] };
     }
   }
 
-  /** DynamicTools 用：取该租户所有 enabled 且有缓存工具的连接。 */
-  async enabledConnections(tenantId: string): Promise<
-    Array<{ id: string; name: string; tools: RemoteMcpTool[] }>
-  > {
-    const rows = await this.prisma.mcpServerConnection.findMany({
-      where: { tenantId, enabled: true },
-      select: { id: true, name: true, tools: true },
-      take: 50,
-    });
-    return rows.map((r) => ({ id: r.id, name: r.name, tools: (Array.isArray(r.tools) ? (r.tools as any) : []) as RemoteMcpTool[] }));
+  async enabledConnections(tenantId: string): Promise<Array<{ id: string; name: string; revision: string; tools: RemoteMcpTool[] }>> {
+    const rows = await this.prisma.mcpServerConnection.findMany({ where: { tenantId, enabled: true, status: 'connected' }, take: 50 });
+    return rows.filter((row) => !row.authHeader || row.authHeader.startsWith(CREDENTIAL_PREFIX))
+      .map((row) => ({ id: row.id, name: row.name, revision: configurationRevision(row), tools: activeTools(row) })).filter((row) => row.tools.length > 0);
   }
 
-  /** Agent 调用：代理 tools/call 到远端 MCP server。 */
-  async callTool(tenantId: string, connectionId: string, remoteToolName: string, args: Record<string, unknown>): Promise<McpCallResult> {
-    const conn = await this.require(tenantId, connectionId);
-    if (!conn.enabled) throw new ForbiddenException('该 MCP 连接已禁用');
-    return callRemoteTool(conn.url, conn.authHeader, remoteToolName, args ?? {});
+  /** Agent runtime owns approval before reaching this method. No public REST execution shortcut. */
+  async callTool(tenantId: string, id: string, name: string, args: Record<string, unknown>, signal?: AbortSignal, expectedRevision?: string): Promise<McpCallResult> {
+    const conn = await this.require(tenantId, id);
+    if (expectedRevision !== undefined && configurationRevision(conn) !== expectedRevision) throw new BadRequestException('MCP 配置在本轮准备或审批后已变更，请重新发起任务');
+    if (!conn.enabled || conn.status !== 'connected') throw new ForbiddenException('MCP 连接未启用或尚未成功测试');
+    const tool = activeTools(conn).find((entry) => entry.name === name);
+    if (!tool) throw new BadRequestException('MCP 工具不在当前已验证清单中，请刷新连接');
+    validateToolArguments(tool, args);
+    try { return await callRemoteTool(conn.url, this.decryptCredential(conn.authHeader), name, args, { http: this.http, signal }); }
+    catch (error) {
+      if (!signal?.aborted) await this.prisma.mcpServerConnection.updateMany({ where: this.snapshot(conn), data: { ...EMPTY_CACHE, status: 'error', lastError: SAFE_ERROR_PREFIX + safeError(error) } });
+      throw error;
+    }
   }
 
+  private snapshot(conn: McpServerConnection) { return { id: conn.id, tenantId: conn.tenantId, updatedAt: conn.updatedAt, enabled: conn.enabled,
+    name: conn.name, url: conn.url, transport: conn.transport, authHeader: conn.authHeader }; }
+  private validateConfig(dto: { url?: string; transport?: string | null; enabled?: boolean }) {
+    if (dto.enabled !== undefined && typeof dto.enabled !== 'boolean') throw new BadRequestException('enabled 必须是布尔值');
+    if (dto.transport && dto.transport !== 'streamable_http') throw new BadRequestException('仅支持 MCP Streamable HTTP；旧版 SSE 双通道不受支持');
+    if (dto.url !== undefined) { try { assertPublicHttpUrl(dto.url); } catch (error) { throw new BadRequestException(safeError(error)); } }
+  }
+  private encryptCredential(raw?: string | null): string | null {
+    if (!raw?.trim()) return null;
+    if (!/^[\x20-\x7e]{1,2000}$/.test(raw)) throw new BadRequestException('Authorization 必须是单行 ASCII 文本');
+    return CREDENTIAL_PREFIX + this.secrets.encrypt(raw.trim());
+  }
+  private decryptCredential(stored: string | null): string | null {
+    if (!stored) return null;
+    if (!stored.startsWith(CREDENTIAL_PREFIX)) throw new McpClientError('历史凭据未加密，请管理员重新保存 Authorization 后测试');
+    try { return this.secrets.decrypt(stored.slice(CREDENTIAL_PREFIX.length)); }
+    catch { throw new McpClientError('MCP 凭据无法解密，请检查主密钥或重新保存凭据'); }
+  }
+  private async ensureNameAvailable(tenantId: string, name: string, id?: string) {
+    const row = await this.prisma.mcpServerConnection.findUnique({ where: { tenantId_name: { tenantId, name } } });
+    if (row && row.id !== id) throw new BadRequestException('已存在同名 MCP 连接');
+  }
+  private async requireManager(tenantId: string, userId: string) {
+    const membership = await this.prisma.membership.findUnique({ where: { tenantId_userId: { tenantId, userId } }, select: { role: true } });
+    if (!membership || !['owner', 'admin'].includes(membership.role)) throw new ForbiddenException('仅工作区管理员可管理 MCP 连接');
+  }
   private async require(tenantId: string, id: string): Promise<McpServerConnection> {
     const row = await this.prisma.mcpServerConnection.findUnique({ where: { id } });
     if (!row || row.tenantId !== tenantId) throw new NotFoundException('MCP 连接不存在');
@@ -166,21 +159,35 @@ export class McpClientService {
   }
 }
 
+function cleanName(raw: string): string {
+  if (typeof raw !== 'string' || !raw.trim() || raw.trim().length > 60 || /[\x00-\x1f\x7f]/.test(raw)) throw new BadRequestException('连接名称应为 1–60 个可见字符');
+  return raw.trim();
+}
+function safeError(error: unknown): string { return error instanceof McpClientError ? error.message.slice(0, 300) : 'MCP 连接失败，请检查配置后重新测试'; }
+function activeTools(row: McpServerConnection): RemoteMcpTool[] {
+  if (!row.enabled || row.status !== 'connected' || row.transport !== 'streamable_http' || (row.authHeader && !row.authHeader.startsWith(CREDENTIAL_PREFIX)) || !Array.isArray(row.tools) || row.tools.length > 200) return [];
+  try { assertPublicHttpUrl(row.url); return row.tools.map(parseRemoteTool); } catch { return []; }
+}
 function toPublic(row: McpServerConnection) {
-  return {
-    id: row.id,
-    name: row.name,
-    url: row.url,
-    transport: row.transport,
-    hasAuthHeader: !!row.authHeader,
-    enabled: row.enabled,
-    status: row.status,
-    lastError: row.lastError,
-    toolCount: row.toolCount,
-    tools: row.tools,
-    serverInfo: row.serverInfo,
-    lastConnectedAt: row.lastConnectedAt,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
+  const legacy = !!row.authHeader && !row.authHeader.startsWith(CREDENTIAL_PREFIX);
+  let validConfig = row.transport === 'streamable_http';
+  try { assertPublicHttpUrl(row.url); } catch { validConfig = false; }
+  const tools = activeTools(row);
+  return { id: row.id, name: row.name, url: publicUrl(row.url), transport: row.transport, hasAuthHeader: !!row.authHeader,
+    credentialState: legacy ? 'requires_resave' : row.authHeader ? 'encrypted' : 'none', enabled: row.enabled,
+    status: legacy || !validConfig ? 'needs_configuration' : row.status, lastError: legacy ? '请管理员重新保存 Authorization 后测试' : !validConfig ? '连接地址或传输配置需要管理员更新'
+      : row.lastError?.startsWith(SAFE_ERROR_PREFIX) ? row.lastError.slice(SAFE_ERROR_PREFIX.length) : row.lastError ? '历史连接测试失败，请重新测试以获取最新状态' : null,
+    tools, toolCount: tools.length, serverInfo: row.status === 'connected' && !legacy && validConfig ? row.serverInfo : null,
+    lastConnectedAt: row.lastConnectedAt, createdAt: row.createdAt, updatedAt: row.updatedAt };
+}
+function publicUrl(raw: string): string {
+  try { const url = new URL(raw); url.username = ''; url.password = ''; url.search = ''; url.hash = ''; return url.toString(); }
+  catch { return ''; }
+}
+function configurationRevision(row: McpServerConnection): string {
+  return createHash('sha256').update(JSON.stringify([row.id, row.tenantId, row.url, row.transport, row.name, row.authHeader, row.enabled, row.updatedAt.toISOString(), row.tools])).digest('hex');
+}
+function friendlyUniqueError(error: unknown): never {
+  if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') throw new BadRequestException('已存在同名 MCP 连接');
+  throw error;
 }

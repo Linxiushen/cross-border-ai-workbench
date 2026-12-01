@@ -128,7 +128,7 @@ export function Sheet({
   );
   const panelRight = cn(
     panelBase,
-    'top-0 bottom-0 right-0 border-l border-cream-400',
+    'top-3 bottom-3 right-3 rounded-[28px] border border-white/80',
     widthClass,
     'max-w-full',
   );
@@ -141,9 +141,8 @@ export function Sheet({
 
   return (
     <div
-      className="fixed inset-0 z-[115] bg-ink-900/40 backdrop-blur-sm"
+      className="fixed inset-0 z-[115] bg-scrim/40 backdrop-blur-sm"
       onClick={onClose}
-      aria-hidden="true"
     >
       <div
         ref={panelRef}
@@ -152,7 +151,8 @@ export function Sheet({
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-labelledby={titleId}
+        aria-labelledby={title ? titleId : undefined}
+        aria-label={title ? undefined : '侧边栏'}
       >
         {isBottom && (
           <div
@@ -166,10 +166,10 @@ export function Sheet({
             <span className="block h-1 w-10 rounded-full bg-cream-500/70" />
           </div>
         )}
-        <div className="flex items-center justify-between gap-3 px-5 pt-3 pb-3 border-b border-cream-300">
+        <div className="flex items-center justify-between gap-3 px-6 pt-4 pb-4 border-b border-cream-200">
           <div
             id={titleId}
-            className="min-w-0 flex-1 font-serif text-base text-ink-900 truncate"
+            className="min-w-0 flex-1 font-sans text-base font-semibold text-ink-900 truncate"
           >
             {title}
           </div>
@@ -179,7 +179,7 @@ export function Sheet({
             onClick={onClose}
             aria-label="关闭"
             className={cn(
-              'shrink-0 inline-flex items-center justify-center w-11 h-11 -mr-2 rounded-lg text-ink-500',
+              'shrink-0 inline-flex items-center justify-center w-10 h-10 -mr-2 rounded-full bg-cream-100 text-ink-500',
               'hover:bg-cream-200/70 hover:text-ink-900',
               'focus-visible:outline-none focus-visible:shadow-ringClaude',
             )}

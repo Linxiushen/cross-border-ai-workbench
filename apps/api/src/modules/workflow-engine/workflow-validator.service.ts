@@ -49,6 +49,14 @@ export class WorkflowValidatorService {
     const nodes = def?.nodes ?? [];
     const edges = def?.edges ?? [];
 
+    if (def?.modelConnection !== undefined) {
+      const route = def.modelConnection;
+      if (!route || typeof route.connectionId !== 'string' || !route.connectionId.trim() || route.connectionId.length > 200 ||
+        (route.modelId !== undefined && (typeof route.modelId !== 'string' || !route.modelId.trim() || route.modelId.length > 200))) {
+        err('model_connection', '工作流默认模型连接无效');
+      }
+    }
+
     if (nodes.length === 0) {
       err('empty', '工作流至少需要一个节点');
       return finalize(issues);

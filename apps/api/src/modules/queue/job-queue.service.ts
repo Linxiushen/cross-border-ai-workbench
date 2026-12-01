@@ -10,20 +10,22 @@ export interface EnqueueOptions {
   maxAttempts?: number;
 }
 
+type ClaimedJob = { id: bigint; payload: any; attempts: number; max_attempts: number };
+
 /**
  * JobQueueService — Postgres-only 任务队列
  *
  * 为什么不用 Redis/BullMQ:
  *   - 多一个服务 = 多一个故障点 + 多 80MB node_modules + 多份运维负担
- *   - 我们任务量预估 < 1000/s，PG 完全够用（实测单机 10000/s easy）
+ *   - 复用已有数据库，吞吐上限需要按实际部署测量。
  *
- * 核心 SQL: SELECT ... FOR UPDATE SKIP LOCKED
- *   - PG 9.5+ 支持
+   * 核心 SQL: materialized candidate set + FOR UPDATE SKIP LOCKED
+   *   - PostgreSQL 12+（部署使用 16）；固定候选集避免 LIMIT 子查询被重扫
  *   - 多 worker 并发拉取，自动跳过别人锁住的行
- *   - 不会丢、不会重（同一行同一时刻只能被一个 worker 拿到）
+ *   - 领取互斥；崩溃后可重投，handler 的外部副作用仍需使用业务幂等键。
  *
  * 设计:
- *   - 一个 worker 一次拉一批（默认 10），处理完再拉
+ *   - 每个 queue 按剩余并发容量领取（默认 5），数据库慢时不叠加 poll
  *   - 失败自动 exponential backoff retry，超过 maxAttempts 进 dead
  *   - 定期清理 done > 7 天的记录
  */
@@ -33,27 +35,46 @@ export class JobQueueService implements OnModuleDestroy {
   private readonly workerId = `${process.pid}-${randomUUID().slice(0, 8)}`;
   private readonly handlers = new Map<string, JobHandler>();
   private readonly pollIntervals = new Map<string, NodeJS.Timeout>();
+  private readonly pending = new Set<Promise<unknown>>();
   private shutdown = false;
+  private drainPromise?: Promise<void>;
 
   constructor(private readonly prisma: PrismaService) {}
 
   /** 注册 worker — 一个 queue 一个 handler */
   registerWorker(queue: string, handler: JobHandler, opts: { pollMs?: number; batchSize?: number } = {}) {
+    if (this.shutdown) throw new Error('Queue is shutting down');
+    if (this.handlers.has(queue)) throw new Error(`Worker already registered for queue ${queue}`);
+    const batch = opts.batchSize ?? 5;
+    const intervalMs = opts.pollMs ?? 1000;
+    if (!queue || !Number.isInteger(batch) || batch < 1 || batch > 100 || !Number.isFinite(intervalMs) || intervalMs < 100) {
+      throw new Error('Invalid worker queue, batch size or polling interval');
+    }
     this.handlers.set(queue, handler);
+    let polling = false;
+    let active = 0;
     const poll = async () => {
-      if (this.shutdown) return;
-      const batch = opts.batchSize ?? 5;
+      if (this.shutdown || polling || active >= batch) return;
+      polling = true;
       try {
-        const taken = await this.takeBatch(queue, batch);
+        const taken = await this.takeBatch(queue, batch - active);
         for (const job of taken) {
-          this.run(queue, job).catch((e) => this.logger.error(`run job ${job.id} failed: ${e?.message}`));
+          if (this.shutdown) {
+            await this.releaseClaim(job);
+            continue;
+          }
+          active++;
+          this.track(this.run(queue, job)
+            .catch(() => this.logger.error(`run job ${job.id} could not be finalized`))
+            .finally(() => { active--; }));
         }
-      } catch (e: any) {
-        this.logger.warn(`Poll error for queue ${queue}: ${e.message}`);
+      } catch {
+        this.logger.warn(`Poll error for queue ${queue}`);
+      } finally {
+        polling = false;
       }
     };
-    const intervalMs = opts.pollMs ?? 1000;
-    this.pollIntervals.set(queue, setInterval(poll, intervalMs));
+    this.pollIntervals.set(queue, setInterval(() => { if (!this.shutdown && !polling && active < batch) this.track(poll()); }, intervalMs));
     this.logger.log(`Worker registered: queue=${queue} interval=${intervalMs}ms id=${this.workerId}`);
   }
 
@@ -74,52 +95,81 @@ export class JobQueueService implements OnModuleDestroy {
 
   /** 主拉取：FOR UPDATE SKIP LOCKED */
   private async takeBatch(queue: string, limit: number) {
-    const rows = await this.prisma.$queryRaw<Array<{
-      id: bigint;
-      payload: any;
-      attempts: number;
-      max_attempts: number;
-    }>>`
-      UPDATE job_queue
-      SET status = 'running',
-          attempts = attempts + 1,
-          locked_at = NOW(),
-          locked_by = ${this.workerId}
-      WHERE id IN (
+    const rows = await this.prisma.$queryRaw<ClaimedJob[]>`
+      WITH picked AS MATERIALIZED (
         SELECT id FROM job_queue
         WHERE queue = ${queue}
           AND status = 'pending'
           AND run_at <= NOW()
-        ORDER BY priority DESC, run_at ASC
+        ORDER BY priority DESC, run_at ASC, id ASC
         LIMIT ${limit}
         FOR UPDATE SKIP LOCKED
       )
-      RETURNING id, payload, attempts, max_attempts
+      UPDATE job_queue AS job
+      SET status = 'running',
+          attempts = job.attempts + 1,
+          locked_at = NOW(),
+          locked_by = ${this.workerId}
+      FROM picked
+      WHERE job.id = picked.id AND job.status = 'pending'
+      RETURNING job.id, job.payload, job.attempts, job.max_attempts
     `;
     return rows;
   }
 
-  private async run(queue: string, job: { id: bigint; payload: any; attempts: number; max_attempts: number }) {
+  private owned(job: ClaimedJob) {
+    return { id: job.id, status: 'running' as const, lockedBy: this.workerId, attempts: job.attempts };
+  }
+
+  private async releaseClaim(job: ClaimedJob) {
+    await this.prisma.jobQueueItem.updateMany({
+      where: this.owned(job),
+      data: { status: 'pending', attempts: { decrement: 1 }, lockedAt: null, lockedBy: null },
+    });
+  }
+
+  private track(promise: Promise<unknown>) {
+    this.pending.add(promise);
+    void promise.finally(() => this.pending.delete(promise)).catch(() => {});
+  }
+
+  private async run(queue: string, job: ClaimedJob) {
     const handler = this.handlers.get(queue);
     if (!handler) {
-      await this.markDead(job.id, 'no handler registered');
+      await this.markDead(job, 'no handler registered');
       return;
     }
+    let heartbeatPending: Promise<unknown> | undefined;
+    const heartbeat = setInterval(() => {
+      if (heartbeatPending) return;
+      heartbeatPending = this.prisma.jobQueueItem.updateMany({
+        where: this.owned(job), data: { lockedAt: new Date() },
+      }).catch(() => this.logger.warn(`Could not renew job ${job.id}`))
+        .finally(() => { heartbeatPending = undefined; });
+    }, 30_000);
+    heartbeat.unref();
+    let failure: unknown;
+    let failed = false;
     try {
       await handler(job.payload, { id: job.id.toString(), attempts: job.attempts });
-      await this.prisma.jobQueueItem.update({
-        where: { id: job.id },
-        data: { status: 'done', finishedAt: new Date() },
-      });
-    } catch (err: any) {
-      const message = err?.message ?? 'unknown error';
+    } catch (error) {
+      failed = true;
+      failure = error;
+    } finally {
+      clearInterval(heartbeat);
+      // A renewal already in flight also owns a database write. Do not finish
+      // draining this job while that write can still outlive Prisma.
+      await heartbeatPending;
+    }
+    if (failed) {
+      const message = String((failure as Error)?.message ?? 'unknown error').slice(0, 4_000);
       if (job.attempts >= job.max_attempts) {
-        await this.markDead(job.id, message);
+        await this.markDead(job, message);
       } else {
         // 退避重试：2^attempts * 5s，最大 5 分钟
         const backoffSeconds = Math.min(Math.pow(2, job.attempts) * 5, 300);
-        await this.prisma.jobQueueItem.update({
-          where: { id: job.id },
+        await this.prisma.jobQueueItem.updateMany({
+          where: this.owned(job),
           data: {
             status: 'pending',
             lastError: message,
@@ -128,17 +178,25 @@ export class JobQueueService implements OnModuleDestroy {
             lockedBy: null,
           },
         });
-        this.logger.warn(`Job ${job.id} failed (try ${job.attempts}/${job.max_attempts}): ${message}, retry in ${backoffSeconds}s`);
+        this.logger.warn(`Job ${job.id} failed (try ${job.attempts}/${job.max_attempts}), retry in ${backoffSeconds}s`);
       }
+    } else {
+      // A database failure here must not be mistaken for a handler failure.
+      // Keep the owned lease for recovery rather than immediately replaying a
+      // successfully completed external side effect.
+      await this.prisma.jobQueueItem.updateMany({
+        where: this.owned(job),
+        data: { status: 'done', finishedAt: new Date(), lockedAt: null, lockedBy: null, lastError: null },
+      });
     }
   }
 
-  private async markDead(id: bigint, error: string) {
-    await this.prisma.jobQueueItem.update({
-      where: { id },
-      data: { status: 'dead', lastError: error, finishedAt: new Date() },
+  private async markDead(job: ClaimedJob, error: string) {
+    await this.prisma.jobQueueItem.updateMany({
+      where: this.owned(job),
+      data: { status: 'dead', lastError: error, finishedAt: new Date(), lockedAt: null, lockedBy: null },
     });
-    this.logger.error(`Job ${id} → DEAD: ${error}`);
+    this.logger.error(`Job ${job.id} → DEAD`);
   }
 
   /** 拉 dead letter queue 给 admin 看 */
@@ -186,13 +244,8 @@ export class JobQueueService implements OnModuleDestroy {
    * 用法: webhook 死信修复后 admin 手动重投。
    */
   async replay(id: bigint): Promise<{ replayed: boolean; status: string }> {
-    const row = await this.prisma.jobQueueItem.findUnique({ where: { id } });
-    if (!row) return { replayed: false, status: 'not_found' };
-    if (row.status !== 'dead' && row.status !== 'failed') {
-      return { replayed: false, status: row.status };
-    }
-    await this.prisma.jobQueueItem.update({
-      where: { id },
+    const result = await this.prisma.jobQueueItem.updateMany({
+      where: { id, status: { in: ['dead', 'failed'] } },
       data: {
         status: 'pending',
         attempts: 0,
@@ -203,6 +256,10 @@ export class JobQueueService implements OnModuleDestroy {
         finishedAt: null,
       },
     });
+    if (result.count !== 1) {
+      const row = await this.prisma.jobQueueItem.findUnique({ where: { id } });
+      return { replayed: false, status: row?.status ?? 'not_found' };
+    }
     this.logger.log(`Job ${id} replayed`);
     return { replayed: true, status: 'pending' };
   }
@@ -225,8 +282,26 @@ export class JobQueueService implements OnModuleDestroy {
     return result.count;
   }
 
-  onModuleDestroy() {
+  onModuleDestroy(): Promise<void> { return this.stopAndDrain(); }
+
+  stopAndDrain(): Promise<void> {
+    if (this.drainPromise) return this.drainPromise;
     this.shutdown = true;
     for (const int of this.pollIntervals.values()) clearInterval(int);
+    this.pollIntervals.clear();
+    this.drainPromise = this.drainPending();
+    return this.drainPromise;
+  }
+
+  private async drainPending(): Promise<void> {
+    if (!this.pending.size) return;
+    let timeout: NodeJS.Timeout | undefined;
+    try {
+      // Bound local draining; unfinished durable leases remain recoverable.
+      await Promise.race([
+        Promise.allSettled([...this.pending]),
+        new Promise<void>((resolve) => { timeout = setTimeout(resolve, 10_000); timeout.unref(); }),
+      ]);
+    } finally { if (timeout) clearTimeout(timeout); }
   }
 }

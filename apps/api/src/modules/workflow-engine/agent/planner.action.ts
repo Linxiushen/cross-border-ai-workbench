@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ActionContext, ActionResult, WorkflowAction } from '../types';
 import { StructuredOutputService } from '../../structured/structured-output.service';
+import { workflowModelContext } from '../model-context';
 import { ToolDispatcherService } from './tool-dispatcher.service';
 import { buildCatalog } from './tool-catalog';
 import { PlanSchema, buildPlanSystem, buildPlanUser } from './prompts';
@@ -46,8 +47,7 @@ export class PlannerAction implements WorkflowAction {
       schema: PlanSchema,
       maxRetries: 1,
       reasonTag: 'wf_plan',
-      tenantId: ctx.tenantId,
-      userId: ctx.userId,
+      ...workflowModelContext(params, ctx),
     });
     if (!r.ok) throw new Error(`plan 失败: ${r.error}`);
 

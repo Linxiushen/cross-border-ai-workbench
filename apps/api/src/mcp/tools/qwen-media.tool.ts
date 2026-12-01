@@ -4,6 +4,8 @@ import { ImageService } from '../../modules/image/image.service';
 import { BillingService } from '../../modules/billing/billing.service';
 import { PrismaService } from '../../common/prisma.service';
 import { SemanticCacheService } from '../../modules/semantic-cache/semantic-cache.service';
+import { randomUUID } from 'node:crypto';
+import { imageJobBilling } from './image-job-billing';
 
 /**
  * Qwen / 通义 媒体能力 —— 把 DASHSCOPE_API_KEY 这一把钥匙背后**已实现但没暴露**的能力
@@ -86,18 +88,17 @@ export class VideoGenerateTool implements MCPTool {
     const assets = await this.prisma.asset.findMany({ where: { id: { in: job.outputAssetIds } } });
     const artifacts = assets.map((a) => ({ kind: 'video' as const, url: a.cdnUrl ?? a.storageUrl, id: a.id }));
 
-    if (ctx.emit) {
-      ctx.emit({ type: 'credit_used', amount: result.estimatedCredits, balance: await this.billing.getBalance(ctx.tenantId) });
-    }
+    const settledBilling = await imageJobBilling(this.prisma, this.billing, ctx, result.jobId, result.estimatedCredits);
     return {
       output: {
         job_id: result.jobId,
         kind: sourceImageUrls ? '图生视频' : '文生视频',
         duration_seconds: input.duration_seconds === 15 ? 15 : 5,
         video_urls: artifacts.map((a) => a.url),
+        ...settledBilling.output,
       },
       artifacts,
-      creditsCharged: result.estimatedCredits,
+      creditsCharged: settledBilling.creditsCharged,
     };
   }
 }
@@ -165,13 +166,11 @@ export class ImageEditTool implements MCPTool {
     const assets = await this.prisma.asset.findMany({ where: { id: { in: job.outputAssetIds } } });
     const artifacts = assets.map((a) => ({ kind: 'image' as const, url: a.cdnUrl ?? a.storageUrl, id: a.id }));
 
-    if (ctx.emit) {
-      ctx.emit({ type: 'credit_used', amount: result.estimatedCredits, balance: await this.billing.getBalance(ctx.tenantId) });
-    }
+    const settledBilling = await imageJobBilling(this.prisma, this.billing, ctx, result.jobId, result.estimatedCredits);
     return {
-      output: { job_id: result.jobId, edit_type: input.edit_type, image_count: artifacts.length, image_urls: artifacts.map((a) => a.url) },
+      output: { job_id: result.jobId, edit_type: input.edit_type, image_count: artifacts.length, image_urls: artifacts.map((a) => a.url), ...settledBilling.output },
       artifacts,
-      creditsCharged: result.estimatedCredits,
+      creditsCharged: settledBilling.creditsCharged,
     };
   }
 }
@@ -261,8 +260,8 @@ export class VisionAnalyzeTool implements MCPTool {
     // 真实扣费 —— ctx.trackCreditUsage 没有任何调用方注入(运行时/MCP server 都不传),
     // 之前 creditsCharged:5 只是摆设、实际一分不扣。这里走和 skills/category-research
     // 一样的真实 chargeUsage 路径(幂等 refId,重试不重复扣)。
-    const refId = `${ctx.conversationId ?? ctx.tenantId}:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`;
-    await this.billing
+    const refId = randomUUID();
+    const charge = await this.billing
       .chargeUsage({
         tenantId: ctx.tenantId,
         userId: ctx.userId,
@@ -272,14 +271,14 @@ export class VisionAnalyzeTool implements MCPTool {
         metadata: { model },
       })
       .catch(() => undefined);
-    if (ctx.emit) {
-      ctx.emit({ type: 'credit_used', amount: credits, balance: await this.billing.getBalance(ctx.tenantId) });
+    if (charge && ctx.emit) {
+      ctx.emit({ type: 'credit_used', amount: credits, balance: charge.balanceAfter });
     }
 
     return {
-      output: { analysis: text, image_url: imageUrl, model },
+      output: { analysis: text, image_url: imageUrl, model, estimated_credits: credits, credits_charged: charge ? credits : null, billing_status: charge ? 'settled' : 'pending_reconciliation', billing_reference: refId },
       artifacts: [{ kind: 'text', text }],
-      creditsCharged: credits,
+      creditsCharged: charge ? credits : undefined,
       provenance: { source: 'real', confidence: 0.9, freshness: new Date().toISOString(), note: 'Qwen-VL 多模态视觉分析(实时调用)。' },
     };
   }

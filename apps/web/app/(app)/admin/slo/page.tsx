@@ -1,7 +1,9 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { getToken } from '@/lib/api';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { request } from '@/lib/api';
+import { createLatestRequestGuard, isAbortError } from '@/lib/latest-request';
+import { createPollLoop } from '@/lib/poll-loop';
 import { toast } from '@/components/ui/toast';
 import { TableCardStack } from '@/components/ui/table-card-stack';
 
@@ -37,17 +39,8 @@ type Overview = {
   slowestRoutes: RouteRow[];
 };
 
-async function fetchOverview(): Promise<Overview | null> {
-  try {
-    const r = await fetch('/api/v1/admin/slo', {
-      headers: { Authorization: `Bearer ${getToken()}` },
-      cache: 'no-store',
-    });
-    if (!r.ok) return null;
-    return (await r.json()) as Overview;
-  } catch {
-    return null;
-  }
+async function fetchOverview(signal: AbortSignal): Promise<Overview> {
+  return request<Overview>('/admin/slo', { cache: 'no-store', signal });
 }
 
 export default function SloPage() {
@@ -63,23 +56,34 @@ function Inner() {
   const [loading, setLoading] = useState(true);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [filter, setFilter] = useState<'all' | 'errors' | 'slow'>('all');
+  const loadRequests = useRef(createLatestRequestGuard());
 
   const load = useCallback(async () => {
+    const ticket = loadRequests.current.begin();
     setLoading(true);
-    const o = await fetchOverview();
-    if (!o) toast.error('SLO 数据加载失败');
-    setData(o);
-    setLoading(false);
+    try {
+      const overview = await fetchOverview(ticket.signal);
+      if (loadRequests.current.isCurrent(ticket)) setData(overview);
+    } catch (error) {
+      if (loadRequests.current.isCurrent(ticket) && !isAbortError(error)) {
+        toast.error('SLO 数据加载失败');
+      }
+    } finally {
+      if (loadRequests.current.isCurrent(ticket)) setLoading(false);
+      loadRequests.current.finish(ticket);
+    }
   }, []);
 
   useEffect(() => {
-    load();
+    void load();
+    return () => loadRequests.current.cancel();
   }, [load]);
 
   useEffect(() => {
     if (!autoRefresh) return;
-    const id = setInterval(load, 15_000);
-    return () => clearInterval(id);
+    const loop = createPollLoop(load, 15_000);
+    loop.start();
+    return () => loop.stop();
   }, [autoRefresh, load]);
 
   const routes = useMemo(() => {
@@ -245,7 +249,7 @@ function Inner() {
           ADMIN · SLO / HEALTH
         </div>
         <div className="flex flex-col md:flex-row md:items-baseline gap-2 md:gap-3 flex-wrap">
-          <h1 className="font-serif text-2xl sm:text-3xl text-ink-900 tracking-tightish">
+          <h1 className="font-sans text-2xl sm:text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">
             健康与 SLO 看板
           </h1>
           {data && (

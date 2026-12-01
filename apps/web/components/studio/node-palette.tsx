@@ -96,11 +96,11 @@ export function NodePalette({ onPick, catalog = NODE_CATALOG }: Props) {
   }
 
   return (
-    <aside className="w-64 shrink-0 border-r border-cream-400/60 bg-cream-100/40 flex flex-col">
+    <aside className="material-card flex min-h-0 w-60 shrink-0 flex-col overflow-hidden rounded-[24px]">
       {/* 顶部:标题 + 搜索 + 类别 chip */}
-      <div className="px-3 py-2.5 border-b border-cream-400/60 space-y-2 shrink-0">
+      <div className="shrink-0 space-y-3 px-4 pb-3 pt-5">
         <div className="flex items-center justify-between">
-          <div className="text-[10px] uppercase tracking-eyebrow text-ink-500 font-medium">
+          <div className="text-sm font-semibold text-ink-800">
             能力库 <span className="text-ink-400 normal-case ml-1 tabular-nums">{filtered.length}/{TOTAL_PRESETS}</span>
           </div>
         </div>
@@ -110,14 +110,15 @@ export function NodePalette({ onPick, catalog = NODE_CATALOG }: Props) {
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            aria-label="搜索能力节点"
             placeholder="搜索节点…"
-            className="w-full pl-7 pr-2 py-1.5 text-[11px] bg-white border border-cream-300 rounded-md
+            className="material-inset h-10 w-full rounded-full border border-transparent pl-8 pr-3 text-xs
                        focus:outline-none focus:border-claude-500 focus:shadow-ringClaude transition-all"
           />
           <svg
             width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
             strokeLinecap="round" strokeLinejoin="round" aria-hidden
-            className="absolute left-2 top-1/2 -translate-y-1/2 text-ink-400 pointer-events-none"
+            className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400 pointer-events-none"
           >
             <circle cx="11" cy="11" r="7" />
             <line x1="16.5" y1="16.5" x2="21" y2="21" />
@@ -154,7 +155,7 @@ export function NodePalette({ onPick, catalog = NODE_CATALOG }: Props) {
       </div>
 
       {/* 分组列表 */}
-      <div className="flex-1 overflow-y-auto p-1.5 space-y-2">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 pb-4">
         {groups.length === 0 && (
           <div className="px-3 py-10 text-center text-[11px] text-ink-400">没找到匹配的节点</div>
         )}
@@ -174,7 +175,7 @@ export function NodePalette({ onPick, catalog = NODE_CATALOG }: Props) {
                 <span className={`text-ink-400 text-[10px] transition-transform ${collapsed ? '-rotate-90' : ''}`}>▾</span>
               </button>
               {!collapsed && (
-                <div className="space-y-1 mt-0.5">
+                <div className="mt-2 space-y-2">
                   {items.map((p) => (
                     <PresetItem
                       key={p.id}
@@ -203,14 +204,14 @@ function CatChip({
     <button
       type="button"
       onClick={onClick}
-      className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] rounded-full border transition-all
+      className={`inline-flex min-h-7 items-center gap-1 px-2.5 py-1 text-[10px] rounded-full border transition-all
                   ${active
-                    ? 'text-white shadow-soft'
-                    : 'bg-white text-ink-600 border-cream-400 hover:border-ink-300 hover:text-ink-900'
+                    ? 'bg-ink-900 border-ink-900 text-white shadow-soft'
+                    : 'bg-cream-100 text-ink-600 border-transparent hover:border-ink-300 hover:text-ink-900'
                   }`}
-      style={active ? { background: color, borderColor: color } : undefined}
+      aria-pressed={active}
     >
-      <span aria-hidden>{emoji}</span>
+      <span aria-hidden style={active ? undefined : { color }}>{emoji}</span>
       {label}
     </button>
   );
@@ -243,8 +244,8 @@ function PresetItem({
         }
       }}
       title={p.prompt ? `${p.hint}\n\nprompt: ${p.prompt.slice(0, 140)}${p.prompt.length > 140 ? '…' : ''}` : p.hint}
-      className={`group relative w-full text-left px-2.5 py-2 rounded-md transition-all duration-150 cursor-grab active:cursor-grabbing select-none
-                  bg-white border border-cream-300
+      className={`group relative w-full text-left px-3 py-3 rounded-2xl transition-all duration-150 cursor-grab active:cursor-grabbing select-none
+                  border border-white/70 shadow-soft ${p.category === 'product' ? 'tone-mint' : p.category === 'model' ? 'tone-lavender' : p.category === 'video' ? 'tone-butter' : 'tone-peach'}
                   focus-visible:outline-none focus-visible:shadow-ringClaude
                   hover:border-claude-300 hover:-translate-y-[1px] hover:shadow-soft
                   ${dragging ? 'opacity-40 scale-[0.98]' : ''}`}
@@ -258,9 +259,6 @@ function PresetItem({
       </div>
       <div className="text-[10px] text-ink-500 mt-0.5 leading-snug line-clamp-2 pointer-events-none">
         {p.hint}
-      </div>
-      <div className="text-[9px] text-ink-400 mt-0.5 font-mono truncate pointer-events-none">
-        {p.featureCode}
       </div>
     </div>
   );

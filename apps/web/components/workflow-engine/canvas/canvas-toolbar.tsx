@@ -43,7 +43,7 @@ export function CanvasToolbar({
   const warnCount = validation?.warnings?.length ?? 0;
 
   return (
-    <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-cream-400 bg-white text-[12px]">
+    <div className="material-card flex min-h-14 shrink-0 flex-wrap items-center gap-1.5 rounded-[20px] px-4 py-2 text-xs">
       {editing && (
         <div className="flex items-center gap-1">
           <ToolBtn onClick={undo} disabled={!canUndo} title="撤销 (Ctrl/⌘+Z)">↶</ToolBtn>
@@ -65,7 +65,7 @@ export function CanvasToolbar({
       )}
 
       <div className="flex items-center gap-0.5">
-        <ToolBtn onClick={() => flow.fitView({ duration: 220, padding: 0.18 })} title="自适应">⛶</ToolBtn>
+        <ToolBtn onClick={() => flow.fitView({ duration: 220, maxZoom: 1, padding: { left: editing ? '256px' : '32px', right: '32px', top: '56px', bottom: '64px' } })} title="自适应">⛶</ToolBtn>
         <ToolBtn onClick={() => flow.zoomTo(1, { duration: 200 })} title="100%">⊙</ToolBtn>
         <ToolBtn onClick={() => flow.zoomIn({ duration: 200 })} title="放大">＋</ToolBtn>
         <ToolBtn onClick={() => flow.zoomOut({ duration: 200 })} title="缩小">－</ToolBtn>
@@ -100,13 +100,13 @@ export function CanvasToolbar({
           {onCancel && (
             <button
               type="button" onClick={onCancel}
-              className="text-[12px] border border-ink-200 px-3 py-1 rounded hover:bg-cream-50"
+              className="rounded-full border border-cream-400 px-4 py-2 text-xs hover:bg-cream-50"
             >取消</button>
           )}
           <button
             type="button" onClick={onSave}
             disabled={saving || errCount > 0 || !dirty}
-            className="bg-claude-orange text-white px-3 py-1 rounded text-[12px] font-medium disabled:opacity-40 hover:bg-claude-600 transition-colors"
+            className="rounded-full bg-ink-900 px-5 py-2 text-xs font-medium text-white transition-colors hover:bg-ink-800 disabled:opacity-40"
             title={errCount > 0 ? '修复错误后才能保存' : '保存为新版本'}
           >
             {saving ? '保存中…' : '保存'}
@@ -124,10 +124,10 @@ function ToolBtn({
     <button
       type="button" onClick={onClick} disabled={disabled} title={title}
       className={
-        'px-2 py-1 rounded border text-[11px] transition-colors ' +
+        'min-h-8 px-2.5 py-1.5 rounded-full border text-[11px] transition-colors ' +
         (danger
           ? 'border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-30 disabled:hover:bg-transparent'
-          : 'border-cream-400 bg-white text-ink-700 hover:border-ink-300 disabled:opacity-30 disabled:hover:border-cream-400')
+          : 'border-transparent bg-cream-100 text-ink-700 hover:border-ink-300 disabled:opacity-30 disabled:hover:border-cream-400')
       }
     >
       {children}

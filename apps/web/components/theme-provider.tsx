@@ -15,8 +15,8 @@ interface Branding {
 const DEFAULT: Branding = {
   brand: 'Neptune.AI',
   tagline: '让全球生意，变得更简单。',
-  brandColor: '#CC785C',
-  brandColorDark: '#B5532F',
+  brandColor: '#252229',
+  brandColorDark: '#17151B',
 };
 
 const Ctx = createContext<Branding>(DEFAULT);
@@ -34,7 +34,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     const publicP = fetch('/api/v1/branding/public').then((r) => (r.ok ? r.json() : null));
 
     Promise.all([mineP, publicP]).then(([mine, pub]) => {
-      const b = mine && !mine.isDefault ? mine : pub ?? DEFAULT;
+      const b = mine && !mine.isDefault ? mine : pub && !pub.isDefault ? pub : DEFAULT;
       setBranding({
         brand: b.brand ?? DEFAULT.brand,
         tagline: b.tagline ?? DEFAULT.tagline,

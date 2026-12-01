@@ -4,12 +4,12 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import * as readline from 'node:readline/promises';
 import { NeptuneClient } from '@neptune-ai/sdk';
-import { cmdKeywordIntel } from './commands/keyword-intel';
-import { cmdReviewMining } from './commands/review-mining';
-import { cmdPpcAutopilot } from './commands/ppc-autopilot';
-import { cmdOpportunityFinder } from './commands/opportunity-finder';
-import { cmdProfitPulse } from './commands/profit-pulse';
-import { cmdListingStudio } from './commands/listing-studio';
+import { cmdKeywordIntel } from './commands/keyword-intel.js';
+import { cmdReviewMining } from './commands/review-mining.js';
+import { cmdPpcAutopilot } from './commands/ppc-autopilot.js';
+import { cmdOpportunityFinder } from './commands/opportunity-finder.js';
+import { cmdProfitPulse } from './commands/profit-pulse.js';
+import { cmdListingStudio } from './commands/listing-studio.js';
 
 const CONFIG_DIR = path.join(os.homedir(), '.neptune');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');

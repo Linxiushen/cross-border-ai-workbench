@@ -212,7 +212,7 @@ function ApiTokensInner() {
           <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
             Developer · PAT
           </div>
-          <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">个人访问令牌</h1>
+          <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">个人访问令牌</h1>
           <p className="text-ink-500 mt-2 text-sm leading-relaxed max-w-2xl">
             供 CLI、SDK、自动化脚本等长时间运行的客户端使用。令牌只在创建时显示一次，
             服务端只保留 sha256 哈希；丢失请轮换或重新创建。

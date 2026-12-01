@@ -53,13 +53,14 @@ services:
   minio-init:
     image: quay.io/minio/mc@sha256:a7fe349ef4bd8521fb8497f55c6042871b2ae640607cf99d9bede5e9bdf11727
     depends_on:
-      - minio
+      minio:
+        condition: service_healthy
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >-
-        until mc alias set local http://minio:9000 linkfox linkfox_dev_pwd &&
-        mc mb --ignore-existing local/linkfox-assets;
-        do sleep 2; done
+        set -eu;
+        mc alias set local http://minio:9000 linkfox linkfox_dev_pwd;
+        mc mb --ignore-existing local/linkfox-assets
     restart: "no"
 
 volumes:

@@ -1,11 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useShortcuts, modKeyLabel } from '@/hooks/use-shortcuts';
 import { usePaletteState, useRecentEntities } from '@/hooks/use-command-palette';
 import { ShortcutHelpModal } from '@/components/shortcut-help-modal';
+import { attachModalLayer } from '@/lib/modal-layer';
 
 type Item = {
   id: string;
@@ -36,12 +38,17 @@ function readRecentSearches(): string[] {
 }
 
 /** All sidebar destinations — kept in sync with apps/web/app/(app)/layout.tsx NAV_SECTIONS. */
-const NAV_DESTINATIONS: ReadonlyArray<{ href: string; key: string }> = [
+const NAV_DESTINATIONS: ReadonlyArray<{ href: string; key: string; label?: string }> = [
+  { href: '/workstation',             key: 'dashboard', label: '工作站' },
+  { href: '/connections',             key: 'integrations', label: '模型与连接' },
+  { href: '/extensions',              key: 'marketplace', label: '扩展与开源组件' },
+  { href: '/knowledge-graph',         key: 'knowledge', label: '知识画布' },
   { href: '/chat',                    key: 'chat' },
   { href: '/dashboard',               key: 'dashboard' },
-  { href: '/studio',                  key: 'studio' },
+  { href: '/studio',                  key: 'studio', label: 'GenScape 画布' },
   { href: '/workflows',               key: 'workflows' },
   { href: '/workflow-engine',         key: 'workflowEngine' },
+  { href: '/skills',                  key: 'skills' },
   { href: '/amazon',                  key: 'amazon' },
   { href: '/publish',                 key: 'publish' },
   { href: '/email',                   key: 'email' },
@@ -53,8 +60,23 @@ const NAV_DESTINATIONS: ReadonlyArray<{ href: string; key: string }> = [
   { href: '/ppc-autopilot',           key: 'ppcAutopilot' },
   { href: '/opportunity-finder',      key: 'opportunityFinder' },
   { href: '/profit-pulse',            key: 'profitPulse' },
+  { href: '/category-research',       key: 'categoryResearch' },
   { href: '/listing-studio',          key: 'listingStudio' },
+  { href: '/tool-catalog',            key: 'toolCatalog' },
+  { href: '/tool-catalog/custom',     key: 'customMcp' },
+  { href: '/prompt-lab',              key: 'promptLab' },
+  { href: '/marketplace',             key: 'marketplace' },
+  { href: '/benchmark/arena',         key: 'benchmarkArena' },
+  { href: '/traces',                  key: 'traces' },
   { href: '/settings/integrations',   key: 'integrations' },
+  { href: '/settings/api-tokens',     key: 'apiTokens' },
+  { href: '/settings/byok',           key: 'byok' },
+  { href: '/settings/webhooks',       key: 'webhooks' },
+  { href: '/settings/mcp-server',     key: 'mcpServer' },
+  { href: '/settings/mcp-client',     key: 'mcpClient' },
+  { href: '/settings/approvals',      key: 'approvals' },
+  { href: '/settings/budget',         key: 'budget' },
+  { href: '/settings/chat-integrations', key: 'chatIntegrations' },
   { href: '/settings/subscription',   key: 'subscription' },
   { href: '/settings/billing',        key: 'billing' },
   { href: '/settings/quota',          key: 'quota' },
@@ -70,11 +92,16 @@ export function CommandPalette() {
   const tNav = useTranslations('nav');
   const tHelp = useTranslations('help');
 
-  const { open, show, hide } = usePaletteState();
+  const { open, show, hide, toggle } = usePaletteState();
   const [helpOpen, setHelpOpen] = useState(false);
   const [q, setQ] = useState('');
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const queryRef = useRef(q);
+  queryRef.current = q;
+  const listId = useId();
 
   const recents = useRecentEntities();
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
@@ -82,11 +109,11 @@ export function CommandPalette() {
   // global shortcut bindings — stable ref via useMemo
   const bindings = useMemo(
     () => [
-      { key: 'k', mod: true, allowInEditable: true, handler: () => show() },
+      { key: 'k', mod: true, allowInEditable: true, handler: () => toggle() },
       { key: '?', shift: true, handler: () => setHelpOpen(true) },
       { key: '/', handler: () => show() },
     ],
-    [show],
+    [show, toggle],
   );
   useShortcuts(bindings);
 
@@ -97,15 +124,22 @@ export function CommandPalette() {
       setQ('');
       setCursor(0);
       setRecentSearches(readRecentSearches());
-      setTimeout(() => inputRef.current?.focus(), 10);
     }
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !panelRef.current || !overlayRef.current) return;
+    return attachModalLayer(panelRef.current, overlayRef.current, () => {
+      if (queryRef.current) setQ('');
+      else hide();
+    }, inputRef.current);
+  }, [open, hide]);
 
   // Build the unified item list (search + actions + recent + nav). Filtered later.
   const allItems = useMemo<Item[]>(() => {
     const nav: Item[] = NAV_DESTINATIONS.map((d) => ({
       id: `nav:${d.href}`,
-      label: tNav(d.key),
+      label: d.label ?? tNav(d.key),
       hint: d.href,
       group: 'nav',
       href: d.href,
@@ -156,6 +190,14 @@ export function CommandPalette() {
         shortcut: ['/'],
       },
       {
+        id: 'action:connections',
+        label: '连接模型网关',
+        hint: '/connections',
+        group: 'action',
+        href: '/connections',
+        keywords: 'models gateway openai anthropic sub2api magpie cc switch 模型 网关 连接',
+      },
+      {
         id: 'action:integrations',
         label: t('actionIntegrations'),
         hint: '/settings/integrations',
@@ -196,6 +238,10 @@ export function CommandPalette() {
     if (cursor >= filtered.length) setCursor(0);
   }, [filtered.length, cursor]);
 
+  useEffect(() => {
+    if (open) document.getElementById(`${listId}-${cursor}`)?.scrollIntoView({ block: 'nearest' });
+  }, [open, listId, cursor, filtered]);
+
   const select = (it: Item, opts?: { newTab?: boolean }) => {
     if (it.onSelect) { it.onSelect(); return; }
     if (it.href) {
@@ -209,6 +255,8 @@ export function CommandPalette() {
   };
 
   const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // Enter commits a Chinese/Japanese candidate before it executes a command.
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setCursor((c) => Math.min(filtered.length - 1, c + 1));
@@ -235,22 +283,31 @@ export function CommandPalette() {
 
   return (
     <>
-      {open && (
+      {open && typeof document !== 'undefined' && createPortal(
         <div
-          className="fixed inset-0 z-[70] flex items-start justify-center pt-24 px-4 bg-ink-900/40 backdrop-blur-sm animate-fade-up"
+          ref={overlayRef}
+          className="fixed inset-0 z-[70] flex items-start justify-center pt-24 px-4 bg-scrim/40 backdrop-blur-sm"
           onClick={hide}
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('title')}
         >
           <div
+            ref={panelRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('title')}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl bg-white border border-cream-400 rounded-2xl shadow-lift overflow-hidden"
+          className="w-full max-w-xl overflow-hidden rounded-[26px] border border-white/80 bg-white shadow-card"
           >
-            <div className="flex items-center gap-2 px-4 py-3 border-b border-cream-200">
+            <div className="material-inset m-3 flex items-center gap-2 rounded-2xl px-4 py-3">
               <span aria-hidden className="text-ink-400 text-sm">⌕</span>
               <input
                 ref={inputRef}
+                role="combobox"
+                aria-label={t('title')}
+                aria-expanded="true"
+                aria-controls={listId}
+                aria-activedescendant={filtered[cursor] ? `${listId}-${cursor}` : undefined}
+                aria-autocomplete="list"
                 value={q}
                 onChange={(e) => { setQ(e.target.value); setCursor(0); }}
                 onKeyDown={onKey}
@@ -261,11 +318,11 @@ export function CommandPalette() {
                 Esc
               </kbd>
             </div>
-            <div className="max-h-[50vh] overflow-y-auto py-2">
+            <div id={listId} role="listbox" aria-label={t('title')} className="max-h-[50vh] overflow-y-auto py-2">
               {filtered.length === 0 ? (
                 <div className="px-4 py-10 text-center text-sm text-ink-400">{t('empty')}</div>
               ) : (
-                <PaletteList items={filtered} cursor={cursor} onSelect={select} onHover={setCursor} t={t} />
+                <PaletteList listId={listId} items={filtered} cursor={cursor} onSelect={select} onHover={setCursor} t={t} />
               )}
             </div>
             <div className="px-4 py-2 border-t border-cream-200 bg-cream-50/60 text-[10px] text-ink-500 flex items-center justify-between gap-3 flex-wrap">
@@ -292,7 +349,7 @@ export function CommandPalette() {
               </span>
             </div>
           </div>
-        </div>
+        </div>, document.body,
       )}
       <ShortcutHelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
     </>
@@ -314,8 +371,9 @@ const GROUP_ICONS: Record<Item['group'], string> = {
 };
 
 function PaletteList({
-  items, cursor, onSelect, onHover, t,
+  listId, items, cursor, onSelect, onHover, t,
 }: {
+  listId: string;
   items: Item[];
   cursor: number;
   onSelect: (it: Item) => void;
@@ -352,14 +410,18 @@ function PaletteList({
               return (
                 <button
                   key={it.id}
+                  id={`${listId}-${idx}`}
                   type="button"
+                  role="option"
+                  aria-selected={active}
+                  tabIndex={-1}
+                  onMouseDown={(event) => event.preventDefault()}
                   onMouseEnter={() => onHover(idx)}
                   onClick={() => onSelect(it)}
                   className={[
                     'w-full text-left px-4 py-2 flex items-center justify-between gap-3 transition-colors',
                     active ? 'bg-claude-50 text-ink-900' : 'text-ink-700 hover:bg-cream-50',
                   ].join(' ')}
-                  aria-current={active ? 'true' : undefined}
                 >
                   <span className="text-sm truncate flex-1">{it.label}</span>
                   <span className="flex items-center gap-2 shrink-0">

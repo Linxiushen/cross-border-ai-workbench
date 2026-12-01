@@ -19,42 +19,46 @@ export interface AmazonAccount {
 }
 
 export const amazonApi = {
-  listAccounts: () => request<AmazonAccount[]>('/amazon-sp/accounts'),
+  listAccounts: (signal?: AbortSignal) => request<AmazonAccount[]>('/amazon-sp/accounts', { signal }),
   createAccount: (body: { sellerId: string; marketplaceId: string; refreshToken: string; accountName?: string; region?: string; lwaClientId?: string }) =>
     request<AmazonAccount>('/amazon-sp/accounts', { method: 'POST', body: JSON.stringify(body) }),
   deleteAccount: (id: string) => request<{ deleted: boolean }>(`/amazon-sp/accounts/${id}`, { method: 'DELETE' }),
 
-  syncOrders: (id: string, sinceDays = 7) =>
-    request<{ ingested: number; skipped: number; errors: number }>(`/amazon-sp/accounts/${id}/sync-orders?sinceDays=${sinceDays}`, { method: 'POST' }),
-  listOrders: (id: string, limit = 50, status?: string) =>
-    request<any[]>(`/amazon-sp/accounts/${id}/orders?limit=${limit}${status ? `&status=${status}` : ''}`),
-  ordersSummary: (id: string, days = 30) =>
+  syncOrders: (id: string, sinceDays = 7, signal?: AbortSignal) =>
+    request<{ ingested: number; skipped: number; errors: number }>(`/amazon-sp/accounts/${id}/sync-orders?sinceDays=${sinceDays}`, { method: 'POST', signal }),
+  listOrders: (id: string, limit = 50, status?: string, signal?: AbortSignal) =>
+    request<any[]>(`/amazon-sp/accounts/${id}/orders?limit=${limit}${status ? `&status=${status}` : ''}`, { signal }),
+  ordersSummary: (id: string, days = 30, signal?: AbortSignal) =>
     request<{ totalAmount: number; orderCount: number; avgOrderValue: number; byDay: Array<{ day: string; orders: number; amountCents: number }> }>(
       `/amazon-sp/accounts/${id}/orders/summary?days=${days}`,
+      { signal },
     ),
 
-  syncInventory: (id: string) =>
-    request<{ ingested: number; updated: number; errors: number }>(`/amazon-sp/accounts/${id}/sync-inventory`, { method: 'POST' }),
-  listInventory: (id: string) => request<any[]>(`/amazon-sp/accounts/${id}/inventory`),
-  stockRisk: (id: string) =>
+  syncInventory: (id: string, signal?: AbortSignal) =>
+    request<{ ingested: number; updated: number; errors: number }>(`/amazon-sp/accounts/${id}/sync-inventory`, { method: 'POST', signal }),
+  listInventory: (id: string, signal?: AbortSignal) => request<any[]>(`/amazon-sp/accounts/${id}/inventory`, { signal }),
+  stockRisk: (id: string, signal?: AbortSignal) =>
     request<Array<{ sku: string; asin: string | null; productName: string | null; fulfillableQuantity: number; avgDailySales: number; daysOfStock: number | null; risk: string }>>(
       `/amazon-sp/accounts/${id}/inventory/stock-risk`,
+      { signal },
     ),
 
-  syncAds: (id: string) => request<{ campaigns: number; updated: number }>(`/amazon-sp/accounts/${id}/sync-ads`, { method: 'POST' }),
-  listCampaigns: (id: string) => request<any[]>(`/amazon-sp/accounts/${id}/ads/campaigns`),
-  adsSummary: (id: string) =>
+  syncAds: (id: string, signal?: AbortSignal) => request<{ campaigns: number; updated: number }>(`/amazon-sp/accounts/${id}/sync-ads`, { method: 'POST', signal }),
+  listCampaigns: (id: string, signal?: AbortSignal) => request<any[]>(`/amazon-sp/accounts/${id}/ads/campaigns`, { signal }),
+  adsSummary: (id: string, signal?: AbortSignal) =>
     request<{ totalSpendCents: number; totalSalesCents: number; avgAcos: number | null; activeCount: number; pausedCount: number; topByAcos: any[] }>(
       `/amazon-sp/accounts/${id}/ads/summary`,
+      { signal },
     ),
-  pauseCampaign: (id: string, campaignId: string) =>
-    request<{ ok: boolean }>(`/amazon-sp/accounts/${id}/ads/campaigns/${campaignId}/pause`, { method: 'POST' }),
+  pauseCampaign: (id: string, campaignId: string, signal?: AbortSignal) =>
+    request<{ ok: boolean }>(`/amazon-sp/accounts/${id}/ads/campaigns/${campaignId}/pause`, { method: 'POST', signal }),
 
-  listReports: (id: string) => request<any[]>(`/amazon-sp/accounts/${id}/reports`),
-  requestReport: (id: string, reportType: string, startDate?: string, endDate?: string) =>
+  listReports: (id: string, signal?: AbortSignal) => request<any[]>(`/amazon-sp/accounts/${id}/reports`, { signal }),
+  requestReport: (id: string, reportType: string, startDate?: string, endDate?: string, signal?: AbortSignal) =>
     request<{ id: string; reportId: string }>(`/amazon-sp/accounts/${id}/reports`, {
       method: 'POST',
       body: JSON.stringify({ reportType, startDate, endDate }),
+      signal,
     }),
 };
 
@@ -85,6 +89,22 @@ export const stripeApi = {
 
 // ─────────────── Email campaigns ───────────────
 
+export interface EmailCampaignRow {
+  id: string;
+  name: string;
+  subject: string;
+  status: string;
+  totalRecipients: number;
+  sentCount: number;
+  openCount: number;
+  clickCount: number;
+  unsubscribeCount: number;
+  bounceCount: number;
+  sentAt?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+}
+
 export const emailApi = {
   // contacts
   listContacts: (opts: { tag?: string; search?: string; limit?: number } = {}) => {
@@ -107,7 +127,7 @@ export const emailApi = {
   listTemplates: () => request<any[]>('/email/templates'),
   upsertTemplate: (body: any) => request<any>('/email/templates', { method: 'POST', body: JSON.stringify(body) }),
   // campaigns
-  listCampaigns: () => request<any[]>('/email/campaigns'),
+  listCampaigns: (signal?: AbortSignal) => request<EmailCampaignRow[]>('/email/campaigns', { signal }),
   getCampaign: (id: string) => request<any>(`/email/campaigns/${id}`),
   createCampaign: (body: any) => request<any>('/email/campaigns', { method: 'POST', body: JSON.stringify(body) }),
   launch: (id: string) => request<{ recipients: number }>(`/email/campaigns/${id}/launch`, { method: 'POST' }),
@@ -137,20 +157,112 @@ export const notificationApi = {
 
 // ─────────────── Ingestion + Knowledge base ───────────────
 
+export const MAX_INGESTION_PDF_BYTES = 25 * 1024 * 1024;
+
+export interface IngestionJob {
+  id: string;
+  source: 'pdf_upload' | 'url' | 'html_paste';
+  uri: string | null;
+  title: string | null;
+  tags: string[];
+  status: 'queued' | 'fetching' | 'parsing' | 'chunking' | 'embedding' | 'done' | 'failed';
+  resultDocId: string | null;
+  progressPhase: string | null;
+  progressPct: number;
+  errorMessage: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface KnowledgeDoc {
+  id: string;
+  title: string;
+  source: string;
+  chunkCount: number;
+  status: string;
+  createdAt: string;
+}
+
+export interface RagSearchResult {
+  docTitle: string;
+  ordinal: number;
+  score: number;
+  text: string;
+}
+
+export interface ConfirmedPdfAsset {
+  assetId: string;
+  assetUrl: string;
+  sizeBytes: number;
+}
+
 export const ingestionApi = {
-  ingestUrl: (url: string, title?: string, tags?: string[]) => request<{ jobId: string }>('/ingestion/url', { method: 'POST', body: JSON.stringify({ url, title, tags }) }),
-  ingestHtml: (html: string, title?: string, tags?: string[]) => request<{ jobId: string }>('/ingestion/html', { method: 'POST', body: JSON.stringify({ html, title, tags }) }),
-  ingestPdf: (s3Url: string, title?: string, tags?: string[]) => request<{ jobId: string }>('/ingestion/pdf', { method: 'POST', body: JSON.stringify({ s3Url, title, tags }) }),
-  listJobs: (limit = 50) => request<any[]>(`/ingestion/jobs?limit=${limit}`),
-  getJob: (id: string) => request<any>(`/ingestion/jobs/${id}`),
+  uploadPdfAsset: async (file: File, signal?: AbortSignal): Promise<ConfirmedPdfAsset> => {
+    const name = file.name.trim();
+    const mimeType = file.type.toLowerCase().split(';')[0].trim();
+    if (!name.toLowerCase().endsWith('.pdf') || (mimeType && mimeType !== 'application/pdf')) {
+      throw new Error('请选择 PDF 文件');
+    }
+    if (!Number.isSafeInteger(file.size) || file.size < 1 || file.size > MAX_INGESTION_PDF_BYTES) {
+      throw new Error('PDF 文件必须小于或等于 25 MiB');
+    }
+
+    const intent = await request<{
+      assetId: string;
+      uploadUrl: string;
+      publicUrl: string;
+      headers: Record<string, string>;
+    }>('/assets/upload-url', {
+      method: 'POST',
+      body: JSON.stringify({ filename: name, mimeType: 'application/pdf', sizeBytes: file.size }),
+      signal,
+    });
+    const uploaded = await fetch(intent.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/pdf', ...intent.headers },
+      body: file,
+      signal,
+    });
+    if (!uploaded.ok) {
+      try { void uploaded.body?.cancel(); } catch { /* response body may already be closed */ }
+      throw new Error(`PDF 上传失败 (HTTP ${uploaded.status})`);
+    }
+    try { void uploaded.body?.cancel(); } catch { /* empty upload responses have no body */ }
+    signal?.throwIfAborted();
+
+    const confirmed = await request<{ id: string; cdnUrl: string | null; sizeBytes: number; mimeType: string }>('/assets/confirm', {
+      method: 'POST',
+      body: JSON.stringify({ assetId: intent.assetId }),
+      signal,
+    });
+    const assetUrl = confirmed.cdnUrl || intent.publicUrl;
+    if (confirmed.mimeType !== 'application/pdf' || confirmed.sizeBytes > MAX_INGESTION_PDF_BYTES || !assetUrl) {
+      throw new Error('已上传文件未通过 PDF 校验');
+    }
+    return { assetId: confirmed.id, assetUrl, sizeBytes: confirmed.sizeBytes };
+  },
+  ingestUrl: (url: string, title?: string, tags?: string[], signal?: AbortSignal) => request<{ jobId: string }>('/ingestion/url', {
+    method: 'POST', body: JSON.stringify({ url, title, tags }), signal,
+  }),
+  ingestHtml: (html: string, title?: string, tags?: string[], signal?: AbortSignal) => request<{ jobId: string }>('/ingestion/html', {
+    method: 'POST', body: JSON.stringify({ html, title, tags }), signal,
+  }),
+  ingestPdf: (s3Url: string, title?: string, tags?: string[], signal?: AbortSignal) => request<{ jobId: string }>('/ingestion/pdf', {
+    method: 'POST', body: JSON.stringify({ s3Url, title, tags }), signal,
+  }),
+  listJobs: (limit = 50, signal?: AbortSignal) => request<IngestionJob[]>(`/ingestion/jobs?limit=${limit}`, { signal }),
+  getJob: (id: string, signal?: AbortSignal) => request<IngestionJob>(`/ingestion/jobs/${encodeURIComponent(id)}`, { signal }),
 };
 
 export const ragApi = {
-  listDocs: () => request<any[]>('/rag/docs'),
-  deleteDoc: (id: string) => request<{ deleted: boolean }>(`/rag/docs/${id}`, { method: 'DELETE' }),
-  retrieve: (query: string, tags?: string[]) => request<any[]>('/rag/retrieve', { method: 'POST', body: JSON.stringify({ query, tags }) }),
-  ingestText: (title: string, text: string, tags?: string[]) =>
-    request<{ docId: string; chunkCount: number }>('/rag/ingest', { method: 'POST', body: JSON.stringify({ title, text, tags }) }),
+  listDocs: (signal?: AbortSignal) => request<KnowledgeDoc[]>('/rag/docs', { signal }),
+  deleteDoc: (id: string, signal?: AbortSignal) => request<{ deleted: boolean }>(`/rag/docs/${encodeURIComponent(id)}`, { method: 'DELETE', signal }),
+  retrieve: (query: string, tags?: string[], signal?: AbortSignal) => request<RagSearchResult[]>('/rag/retrieve', {
+    method: 'POST', body: JSON.stringify({ query, tags }), signal,
+  }),
+  ingestText: (title: string, text: string, tags?: string[], signal?: AbortSignal) =>
+    request<{ docId: string; chunkCount: number }>('/rag/ingest', { method: 'POST', body: JSON.stringify({ title, text, tags }), signal }),
 };
 
 // ─────────────── Workflow engine ───────────────
@@ -160,7 +272,11 @@ export interface WfValidationResult { ok: boolean; errors: WfValidationIssue[]; 
 
 export const workflowEngineApi = {
   actions: () => request<Array<{ type: string; description: string; paramsSchema: any; avgDurationSec: number }>>('/workflow-engine/actions'),
-  validate: (definition: any) => request<WfValidationResult>('/workflow-engine/validate', { method: 'POST', body: JSON.stringify({ definition }) }),
+  validate: (definition: any, options: { signal?: AbortSignal } = {}) => request<WfValidationResult>('/workflow-engine/validate', {
+    method: 'POST',
+    body: JSON.stringify({ definition }),
+    signal: options.signal,
+  }),
   list: () => request<any[]>('/workflow-engine'),
   get: (id: string) => request<any>(`/workflow-engine/${id}`),
   create: (body: { name: string; description?: string; definition: any }) => request<any>('/workflow-engine', { method: 'POST', body: JSON.stringify(body) }),
@@ -404,13 +520,22 @@ export type WfTemplateDetail = WfTemplateSummary & { definition: { nodes: any[];
 
 // ─────────────── Multi-channel publish ───────────────
 
+export interface PublishChannelCapability {
+  channel: string;
+  validationAvailable: boolean;
+  exportAvailable: boolean;
+  publishingAvailable: boolean;
+  reason: string;
+}
+
 export const publishApi = {
-  channels: () => request<{ channels: string[] }>('/publish/channels'),
+  channels: () => request<{ channels: PublishChannelCapability[] }>('/publish/channels'),
   listProducts: () => request<any[]>('/publish/products'),
   getProduct: (id: string) => request<any>(`/publish/products/${id}`),
   createProduct: (body: any) => request<any>('/publish/products', { method: 'POST', body: JSON.stringify(body) }),
   addTarget: (productId: string, channel: string) => request<any>(`/publish/products/${productId}/targets`, { method: 'POST', body: JSON.stringify({ channel }) }),
   validateTarget: (targetId: string) => request<{ ok: boolean; errors: string[]; warnings: string[] }>(`/publish/targets/${targetId}/validate`, { method: 'POST' }),
+  exportTarget: (targetId: string) => request<{ channelPayload: Record<string, unknown>; warnings: string[]; capability: PublishChannelCapability; externallyPublished: false }>(`/publish/targets/${targetId}/export`, { method: 'POST' }),
   publishTarget: (targetId: string) => request<{ queued: boolean }>(`/publish/targets/${targetId}/publish`, { method: 'POST' }),
   publishAll: (productId: string) => request<{ results: Array<{ channel: string; ok: boolean; errors?: string[] }> }>(`/publish/products/${productId}/publish-all`, { method: 'POST' }),
 };

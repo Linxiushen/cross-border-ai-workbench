@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-11-03",
+  "acquisition": "Source checkouts were acquired outside the workbench repository. This lock records reviewed provenance; it does not claim these services are installed on every deployment.",
+  "sources": [
+    { "id": "magpie", "repository": "https://github.com/yetone/magpie.git", "revision": "c0d4f17a343c957a6e89aa365571f49fcb8237a4", "directory": "magpie", "license": "MIT", "licenseFile": "LICENSE", "licenseSha256": "79D2C8444715D4BC453EC4F8A0AAF2051A4C1EE5AC08F5BD2E5848AEF87C7572" },
+    { "id": "sub2api", "repository": "https://github.com/Linxiushen/sub2api.git", "upstream": "https://github.com/Wei-Shaw/sub2api", "revision": "efe9aab1e4ec89a42ba45e8dac20e882c5409a6a", "directory": "sub2api", "license": "LGPL-3.0", "licenseFile": "LICENSE", "licenseSha256": "F831E7EED577481687A9BC0B48024E5E40B6F655FCDE073EDE964B50BE5D55D9" },
+    { "id": "cc-switch", "repository": "https://github.com/Linxiushen/cc-switch.git", "upstream": "https://github.com/farion1231/cc-switch", "revision": "06082e189d65e6d6dbadc35dacdac1ce6c79d89a", "directory": "cc-switch", "license": "MIT", "licenseFile": "LICENSE", "licenseSha256": "D7205CA3DF388956995A2F1BB31C03C10A408E619E4F9588BDBD6B243BEC3B1F" },
+    { "id": "codex-plus-plus", "repository": "https://github.com/Linxiushen/CodexPlusPlus.git", "upstream": "https://github.com/BigPizzaV3/CodexPlusPlus", "revision": "cd6f0e41bfd9793603c16f2fd3bdc1f0530dd925", "directory": "CodexPlusPlus", "license": "AGPL-3.0-only", "licenseFile": "LICENSE", "licenseSha256": "6F1E622C82A380075843BB084A7EC3B1F1D12A4A02526D75E78B0924A860AA75" },
+    { "id": "chatgraph", "repository": "https://github.com/Linxiushen/chatgraph.git", "revision": "0fbf0ce98ac474cf13442b2c7dff49610e5423c2", "directory": "chatgraph", "license": "MIT", "licenseFile": "chatgraph/LICENSE", "licenseSha256": "99CCA1A303574010098FBD479C9E8E4CDDB4B16BC989328EC370D20374B84CEC" },
+    { "id": "genscape-webmcp", "repository": "https://github.com/Linxiushen/genscape-webmcp-challenge.git", "revision": "4550ea7b3bebcb322e8e0a775a8ffe89aed3f0cd", "directory": "genscape-webmcp-challenge", "license": "Apache-2.0", "licenseFile": "LICENSE", "licenseSha256": "EE996777EF8D3A8FE1C7C5DE97B0CF13CF6894324DEDC3318A3C3D74E92CD576" }
+  ]
+}

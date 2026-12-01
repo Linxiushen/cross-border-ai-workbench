@@ -60,10 +60,12 @@ import { EventSubscriberService } from './triggers/event-subscriber.service';
 // Stream D — Live run-stream: per-runId event bus + SSE controller
 import { RunEventBus } from './run-stream/run-event-bus';
 import { WorkflowRunStreamController } from './run-stream/run-stream.controller';
+import { ModelGatewayModule } from '../model-gateway/model-gateway.module';
 
 @Global()
 @Module({
   imports: [
+    ModelGatewayModule,
     // Stream D — JwtService is injected by WorkflowRunStreamController to
     // verify ?access_token query param tokens (browser EventSource cannot
     // set Authorization headers). Mirrors NotificationModule.

@@ -118,7 +118,7 @@ function ToastCard({ item, onClose }: { item: ToastItem; onClose: () => void }) 
   return (
     <div
       role={item.kind === 'error' ? 'alert' : 'status'}
-      className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 shadow-soft text-sm transition-all duration-200 ${s.box} ${
+      className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 shadow-lift text-sm transition-[transform,opacity] duration-200 ${s.box} ${
         show ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0'
       }`}
     >

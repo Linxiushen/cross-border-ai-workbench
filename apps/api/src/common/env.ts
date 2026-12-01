@@ -1,5 +1,15 @@
 import { z } from 'zod';
 
+const AGENT_RUNTIME_CHOICES = ['mock', 'anthropic'] as const;
+const AGENT_RUNTIME_ERROR = 'AGENT_RUNTIME must be mock or anthropic. For OpenAI and other compatible providers, configure a model gateway connection and select it in Agent; AGENT_RUNTIME=openai is not implemented.';
+
+/** Also used by the runtime factory, so bypassing loadEnv cannot silently select mock. */
+export function agentRuntimeChoice(raw = process.env.AGENT_RUNTIME): (typeof AGENT_RUNTIME_CHOICES)[number] {
+  if (raw === undefined || raw === '') return 'mock';
+  if (raw === 'mock' || raw === 'anthropic') return raw;
+  throw new Error(AGENT_RUNTIME_ERROR);
+}
+
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
 
@@ -19,14 +29,14 @@ const EnvSchema = z.object({
   S3_SECRET_KEY: z.string().min(1),
   S3_FORCE_PATH_STYLE: z.coerce.boolean().default(true),
 
-  IMAGE_PROVIDER: z.enum(['mock', 'flux', 'comfyui', 'kie-ai', 'kie', 'routing', 'dashscope', 'wanx']).default('mock'),
+  IMAGE_PROVIDER: z.enum(['mock', 'flux', 'comfyui', 'kie-ai', 'kie', 'routing', 'dashscope', 'wanx', 'linkfox']).default('mock'),
   // Kie.ai 聚合中转(图 + 视频通吃) —— 切 IMAGE_PROVIDER=kie-ai 时必填 key
   KIE_AI_API_KEY: z.string().optional(),
   KIE_AI_BASE_URL: z.string().url().default('https://api.kie.ai/api/v1'),
   KIE_AI_POLL_MS: z.coerce.number().min(500).default(2500),
   KIE_AI_MAX_WAIT_MS: z.coerce.number().min(10_000).default(300_000),
 
-  AGENT_RUNTIME: z.enum(['mock', 'anthropic', 'openai']).default('mock'),
+  AGENT_RUNTIME: z.enum(AGENT_RUNTIME_CHOICES, { error: AGENT_RUNTIME_ERROR }).default('mock'),
   ANTHROPIC_API_KEY: z.string().optional(),
 
   RATE_LIMIT_TTL_MS: z.coerce.number().default(60_000),

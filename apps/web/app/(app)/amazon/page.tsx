@@ -1,8 +1,9 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { amazonApi, AmazonAccount, fmtCents, fmtDate, fmtDateTime } from '@/lib/api-ext';
+import { createLatestRequestGuard, isAbortError } from '@/lib/latest-request';
 import { DynamicChartFallback } from '@/components/skeletons/chart-skeleton';
 
 // Stream B: 三张 recharts 图全部走 next/dynamic(ssr:false) 懒加载,
@@ -179,11 +180,11 @@ export default function AmazonPage() {
                 />
               </div>
 
-              {tab === 'overview' && <OverviewTab account={active} />}
-              {tab === 'orders' && <OrdersTab accountId={active.id} />}
-              {tab === 'inventory' && <InventoryTab accountId={active.id} />}
-              {tab === 'ads' && <AdsTab accountId={active.id} />}
-              {tab === 'reports' && <ReportsTab accountId={active.id} />}
+              {tab === 'overview' && <OverviewTab key={`overview:${active.id}`} account={active} />}
+              {tab === 'orders' && <OrdersTab key={`orders:${active.id}`} accountId={active.id} />}
+              {tab === 'inventory' && <InventoryTab key={`inventory:${active.id}`} accountId={active.id} />}
+              {tab === 'ads' && <AdsTab key={`ads:${active.id}`} accountId={active.id} />}
+              {tab === 'reports' && <ReportsTab key={`reports:${active.id}`} accountId={active.id} />}
             </Suspense>
           )}
         </>
@@ -242,26 +243,50 @@ function OverviewTab({ account }: { account: AmazonAccount }) {
   const [risk, setRisk] = useState<any[]>([]);
   const [busy, setBusy] = useState(false);
   const [compare, setCompare] = useState<CompareWindow>('d1');
+  const loadRequests = useRef(createLatestRequestGuard());
+  const syncRequests = useRef(createLatestRequestGuard());
 
   const load = useCallback(async () => {
+    const guard = loadRequests.current;
+    const ticket = guard.begin();
     const [s, a, r] = await Promise.allSettled([
-      amazonApi.ordersSummary(account.id, 60),
-      amazonApi.adsSummary(account.id),
-      amazonApi.stockRisk(account.id),
+      amazonApi.ordersSummary(account.id, 60, ticket.signal),
+      amazonApi.adsSummary(account.id, ticket.signal),
+      amazonApi.stockRisk(account.id, ticket.signal),
     ]);
+    if (!guard.isCurrent(ticket)) return;
     if (s.status === 'fulfilled') setSummary(s.value);
     if (a.status === 'fulfilled') setAds(a.value);
     if (r.status === 'fulfilled') setRisk(r.value);
+    guard.finish(ticket);
   }, [account.id]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => {
+      loadRequests.current.cancel();
+      syncRequests.current.cancel();
+    };
+  }, [load]);
 
   const syncAll = async () => {
+    const guard = syncRequests.current;
+    const ticket = guard.begin();
     setBusy(true);
     try {
-      await Promise.allSettled([amazonApi.syncOrders(account.id, 30), amazonApi.syncInventory(account.id), amazonApi.syncAds(account.id)]);
+      await Promise.allSettled([
+        amazonApi.syncOrders(account.id, 30, ticket.signal),
+        amazonApi.syncInventory(account.id, ticket.signal),
+        amazonApi.syncAds(account.id, ticket.signal),
+      ]);
+      if (!guard.isCurrent(ticket)) return;
       await load();
-      toast.success('全量同步完成');
-    } catch { toast.error('同步失败'); } finally { setBusy(false); }
+      if (guard.isCurrent(ticket)) toast.success('全量同步完成');
+    } catch (error) {
+      if (guard.isCurrent(ticket) && !isAbortError(error)) toast.error('同步失败');
+    } finally {
+      if (guard.isCurrent(ticket)) setBusy(false);
+      guard.finish(ticket);
+    }
   };
 
   // Compute "today" KPI tiles + deltas vs selected window from byDay series.
@@ -442,7 +467,7 @@ function Sparkline({ data }: { data: number[] }) {
   }).join(' ');
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="absolute right-3 bottom-3 w-20 h-7 opacity-70" preserveAspectRatio="none">
-      <polyline fill="none" stroke="#CC785C" strokeWidth={1.5} points={pts} />
+      <polyline fill="none" stroke="#9383BC" strokeWidth={1.5} points={pts} />
     </svg>
   );
 }
@@ -662,7 +687,7 @@ function FbaFeeBreakdown({ summary }: { summary: any }) {
   const returns = Math.round(revenueCents * 0.02);
   const net = revenueCents - refferal - fulfill - storage - returns;
   const rows = [
-    { label: '亚马逊推荐佣金', v: refferal, color: '#CC785C' },
+    { label: '亚马逊推荐佣金', v: refferal, color: '#9383BC' },
     { label: 'FBA 履约费', v: fulfill, color: '#E89B71' },
     { label: '仓储费', v: storage, color: '#F5B98E' },
     { label: '退款扣减', v: returns, color: '#D97757' },
@@ -704,7 +729,7 @@ function FbaFeeBreakdown({ summary }: { summary: any }) {
 function ReturnReasonsDonut({ accountId: _accountId }: { accountId: string }) {
   // Sample categorical breakdown; replace with /returns/reasons when backend endpoint lands.
   const data = [
-    { name: '不符合描述', value: 32, color: '#CC785C' },
+    { name: '不符合描述', value: 32, color: '#9383BC' },
     { name: '尺寸不合', value: 24, color: '#E89B71' },
     { name: '质量问题', value: 18, color: '#D97757' },
     { name: '配送损坏', value: 14, color: '#F5B98E' },
@@ -744,13 +769,39 @@ function ReturnReasonsDonut({ accountId: _accountId }: { accountId: string }) {
 function OrdersTab({ accountId }: { accountId: string }) {
   const [orders, setOrders] = useState<any[]>([]);
   const [busy, setBusy] = useState(false);
-  const load = useCallback(() => { amazonApi.listOrders(accountId, 100).then(setOrders).catch(() => {}); }, [accountId]);
-  useEffect(() => { load(); }, [load]);
+  const loadRequests = useRef(createLatestRequestGuard());
+  const syncRequests = useRef(createLatestRequestGuard());
+  const load = useCallback(async () => {
+    const guard = loadRequests.current;
+    const ticket = guard.begin();
+    try {
+      const nextOrders = await amazonApi.listOrders(accountId, 100, undefined, ticket.signal);
+      if (guard.isCurrent(ticket)) setOrders(nextOrders);
+    } catch { /* retain the last good account-scoped snapshot */ }
+    finally { guard.finish(ticket); }
+  }, [accountId]);
+  useEffect(() => {
+    void load();
+    return () => {
+      loadRequests.current.cancel();
+      syncRequests.current.cancel();
+    };
+  }, [load]);
   const sync = async () => {
+    const guard = syncRequests.current;
+    const ticket = guard.begin();
     setBusy(true);
-    try { await amazonApi.syncOrders(accountId, 30); load(); toast.success('订单已同步'); }
-    catch { toast.error('同步失败'); }
-    finally { setBusy(false); }
+    try {
+      await amazonApi.syncOrders(accountId, 30, ticket.signal);
+      if (!guard.isCurrent(ticket)) return;
+      await load();
+      if (guard.isCurrent(ticket)) toast.success('订单已同步');
+    } catch (error) {
+      if (guard.isCurrent(ticket) && !isAbortError(error)) toast.error('同步失败');
+    } finally {
+      if (guard.isCurrent(ticket)) setBusy(false);
+      guard.finish(ticket);
+    }
   };
   return (
     <div>
@@ -778,13 +829,39 @@ function OrdersTab({ accountId }: { accountId: string }) {
 function InventoryTab({ accountId }: { accountId: string }) {
   const [risk, setRisk] = useState<any[]>([]);
   const [busy, setBusy] = useState(false);
-  const load = useCallback(() => { amazonApi.stockRisk(accountId).then(setRisk).catch(() => {}); }, [accountId]);
-  useEffect(() => { load(); }, [load]);
+  const loadRequests = useRef(createLatestRequestGuard());
+  const syncRequests = useRef(createLatestRequestGuard());
+  const load = useCallback(async () => {
+    const guard = loadRequests.current;
+    const ticket = guard.begin();
+    try {
+      const nextRisk = await amazonApi.stockRisk(accountId, ticket.signal);
+      if (guard.isCurrent(ticket)) setRisk(nextRisk);
+    } catch { /* retain the last good account-scoped snapshot */ }
+    finally { guard.finish(ticket); }
+  }, [accountId]);
+  useEffect(() => {
+    void load();
+    return () => {
+      loadRequests.current.cancel();
+      syncRequests.current.cancel();
+    };
+  }, [load]);
   const sync = async () => {
+    const guard = syncRequests.current;
+    const ticket = guard.begin();
     setBusy(true);
-    try { await amazonApi.syncInventory(accountId); load(); toast.success('库存已同步'); }
-    catch { toast.error('同步失败'); }
-    finally { setBusy(false); }
+    try {
+      await amazonApi.syncInventory(accountId, ticket.signal);
+      if (!guard.isCurrent(ticket)) return;
+      await load();
+      if (guard.isCurrent(ticket)) toast.success('库存已同步');
+    } catch (error) {
+      if (guard.isCurrent(ticket) && !isAbortError(error)) toast.error('同步失败');
+    } finally {
+      if (guard.isCurrent(ticket)) setBusy(false);
+      guard.finish(ticket);
+    }
   };
   return (
     <div>
@@ -813,20 +890,58 @@ function AdsTab({ accountId }: { accountId: string }) {
   const [campaigns, setCampaigns] = useState<any[]>([]);
   const [summary, setSummary] = useState<any>(null);
   const [busy, setBusy] = useState(false);
-  const load = useCallback(() => {
-    amazonApi.listCampaigns(accountId).then(setCampaigns).catch(() => {});
-    amazonApi.adsSummary(accountId).then(setSummary).catch(() => {});
+  const loadRequests = useRef(createLatestRequestGuard());
+  const syncRequests = useRef(createLatestRequestGuard());
+  const pauseRequests = useRef(createLatestRequestGuard());
+  const load = useCallback(async () => {
+    const guard = loadRequests.current;
+    const ticket = guard.begin();
+    const [campaignResult, summaryResult] = await Promise.allSettled([
+      amazonApi.listCampaigns(accountId, ticket.signal),
+      amazonApi.adsSummary(accountId, ticket.signal),
+    ]);
+    if (!guard.isCurrent(ticket)) return;
+    if (campaignResult.status === 'fulfilled') setCampaigns(campaignResult.value);
+    if (summaryResult.status === 'fulfilled') setSummary(summaryResult.value);
+    guard.finish(ticket);
   }, [accountId]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => {
+      loadRequests.current.cancel();
+      syncRequests.current.cancel();
+      pauseRequests.current.cancel();
+    };
+  }, [load]);
   const sync = async () => {
+    const guard = syncRequests.current;
+    const ticket = guard.begin();
     setBusy(true);
-    try { await amazonApi.syncAds(accountId); load(); toast.success('广告已同步'); }
-    catch { toast.error('同步失败'); }
-    finally { setBusy(false); }
+    try {
+      await amazonApi.syncAds(accountId, ticket.signal);
+      if (!guard.isCurrent(ticket)) return;
+      await load();
+      if (guard.isCurrent(ticket)) toast.success('广告已同步');
+    } catch (error) {
+      if (guard.isCurrent(ticket) && !isAbortError(error)) toast.error('同步失败');
+    } finally {
+      if (guard.isCurrent(ticket)) setBusy(false);
+      guard.finish(ticket);
+    }
   };
   const pause = async (cid: string) => {
-    try { await amazonApi.pauseCampaign(accountId, cid); load(); toast.success('已暂停'); }
-    catch { toast.error('暂停失败'); }
+    const guard = pauseRequests.current;
+    const ticket = guard.begin();
+    try {
+      await amazonApi.pauseCampaign(accountId, cid, ticket.signal);
+      if (!guard.isCurrent(ticket)) return;
+      await load();
+      if (guard.isCurrent(ticket)) toast.success('已暂停');
+    } catch (error) {
+      if (guard.isCurrent(ticket) && !isAbortError(error)) toast.error('暂停失败');
+    } finally {
+      guard.finish(ticket);
+    }
   };
   return (
     <div className="space-y-4">
@@ -864,11 +979,37 @@ function ReportsTab({ accountId }: { accountId: string }) {
   const [reports, setReports] = useState<any[]>([]);
   const [type, setType] = useState('GET_MERCHANT_LISTINGS_ALL_DATA');
   const [scheduleModal, setScheduleModal] = useState(false);
-  const load = useCallback(() => { amazonApi.listReports(accountId).then(setReports).catch(() => {}); }, [accountId]);
-  useEffect(() => { load(); }, [load]);
+  const loadRequests = useRef(createLatestRequestGuard());
+  const reportRequests = useRef(createLatestRequestGuard());
+  const load = useCallback(async () => {
+    const guard = loadRequests.current;
+    const ticket = guard.begin();
+    try {
+      const nextReports = await amazonApi.listReports(accountId, ticket.signal);
+      if (guard.isCurrent(ticket)) setReports(nextReports);
+    } catch { /* retain the last good account-scoped snapshot */ }
+    finally { guard.finish(ticket); }
+  }, [accountId]);
+  useEffect(() => {
+    void load();
+    return () => {
+      loadRequests.current.cancel();
+      reportRequests.current.cancel();
+    };
+  }, [load]);
   const request = async () => {
-    try { await amazonApi.requestReport(accountId, type); load(); toast.success('报告请求已提交'); }
-    catch { toast.error('请求失败'); }
+    const guard = reportRequests.current;
+    const ticket = guard.begin();
+    try {
+      await amazonApi.requestReport(accountId, type, undefined, undefined, ticket.signal);
+      if (!guard.isCurrent(ticket)) return;
+      await load();
+      if (guard.isCurrent(ticket)) toast.success('报告请求已提交');
+    } catch (error) {
+      if (guard.isCurrent(ticket) && !isAbortError(error)) toast.error('请求失败');
+    } finally {
+      guard.finish(ticket);
+    }
   };
   return (
     <div className="space-y-4">

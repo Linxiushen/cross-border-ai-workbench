@@ -250,7 +250,7 @@ export const DEFAULT_TOOL_CONFIG: ToolConfig = {
   brush: { size: 30, hardness: 0.8, opacity: 1, color: '#FFFFFF' },
   eraser: { size: 30, hardness: 0.6, opacity: 1 },
   text: { font: 'Source Serif Pro', size: 32, weight: 400, color: '#1F1E1D', align: 'left' },
-  shape: { shape: 'rect', fill: '#CC785C', stroke: null, strokeWidth: 0 },
+  shape: { shape: 'rect', fill: '#0F8F6F', stroke: null, strokeWidth: 0 },
 };
 
 export const DEFAULT_TRANSFORM: Transform = {

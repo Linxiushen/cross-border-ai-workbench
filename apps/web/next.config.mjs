@@ -3,6 +3,8 @@ import withBundleAnalyzer from '@next/bundle-analyzer';
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // Keep production verification separate from a running development server.
+  distDir: process.env.LINKFOX_NEXT_DIST_DIR || '.next',
   // standalone is for Docker prod (Linux) — disable on Windows where the
   // symlink-copy step EPERMs. Re-enable in CI/Linux build.
   output: process.platform === 'win32' ? undefined : 'standalone',

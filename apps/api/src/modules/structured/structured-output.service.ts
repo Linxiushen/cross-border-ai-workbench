@@ -2,6 +2,9 @@ import { Injectable, Logger, Optional, BadRequestException } from '@nestjs/commo
 import Anthropic from '@anthropic-ai/sdk';
 import { z, ZodTypeAny } from 'zod';
 import { ModelRouterService } from '../router/model-router.service';
+import { abortable } from '../../common/abortable';
+import { ModelGatewayService } from '../model-gateway/model-gateway.service';
+import { GatewayLlmTransport, GatewayTarget } from '../agent/runtime/gateway-llm.transport';
 
 export interface StructuredJSONSchema {
   type: 'object';
@@ -26,6 +29,11 @@ export interface StructuredCompleteInput<T = any> {
   tenantId?: string;
   userId?: string;
   reasonTag?: string;
+  /** Parent workflow attempt cancellation; forwarded to provider I/O. */
+  signal?: AbortSignal;
+  /** Explicit tenant-owned gateway; never fall back to global credentials. */
+  connectionId?: string;
+  modelId?: string;
 }
 
 const MODEL_OVERRIDE = process.env.LLM_MODEL_OVERRIDE?.trim();
@@ -63,10 +71,14 @@ export class StructuredOutputService {
   private readonly client: Anthropic | null;
   private stats = { calls: 0, firstTryOk: 0, retriedOk: 0, failed: 0 };
 
-  constructor(@Optional() private readonly router?: ModelRouterService) {
+  constructor(
+    @Optional() private readonly router?: ModelRouterService,
+    @Optional() private readonly gateway?: ModelGatewayService,
+    @Optional() private readonly transport?: GatewayLlmTransport,
+  ) {
     const key = process.env.ANTHROPIC_API_KEY;
     this.client = key
-      ? new Anthropic({ apiKey: key, ...(process.env.ANTHROPIC_BASE_URL ? { baseURL: process.env.ANTHROPIC_BASE_URL } : {}) })
+      ? new Anthropic({ apiKey: key, maxRetries: 0, timeout: 60_000, ...(process.env.ANTHROPIC_BASE_URL ? { baseURL: process.env.ANTHROPIC_BASE_URL } : {}) })
       : null;
   }
 
@@ -82,6 +94,7 @@ export class StructuredOutputService {
     | { ok: true; data: z.infer<S>; tries: number }
     | { ok: false; error: string; tries: number }
   > {
+    input.signal?.throwIfAborted();
     const jsonSchema = zodToJsonSchema(input.schema);
     const r = await this.complete<any>({ ...input, schema: jsonSchema as any });
     if (!r.ok) return r as any;
@@ -97,20 +110,39 @@ export class StructuredOutputService {
     | { ok: true; data: T; tries: number }
     | { ok: false; error: string; tries: number }
   > {
-    if (!this.client) return { ok: false, error: 'ANTHROPIC_API_KEY missing', tries: 0 };
+    input.signal?.throwIfAborted();
+    let target: GatewayTarget | undefined;
+    if (input.connectionId !== undefined) {
+      if (!input.tenantId || !input.connectionId.trim()) return { ok: false, error: 'Tenant and model connection are required', tries: 0 };
+      if (!this.gateway || !this.transport) return { ok: false, error: 'Model gateway unavailable', tries: 0 };
+      try {
+        target = await abortable(() => this.gateway!.resolve(input.tenantId!, input.connectionId!, input.modelId), input.signal);
+        input.signal?.throwIfAborted();
+      } catch {
+        input.signal?.throwIfAborted();
+        return { ok: false, error: 'Selected tenant model connection could not be resolved', tries: 0 };
+      }
+      if (target.capabilities?.toolCalling === false) return { ok: false, error: 'Selected model does not support structured tool output', tries: 0 };
+    } else if (input.modelId !== undefined) {
+      return { ok: false, error: 'An explicit model requires its tenant model connection', tries: 0 };
+    } else if (!this.client) return { ok: false, error: 'ANTHROPIC_API_KEY missing', tries: 0 };
     this.stats.calls++;
-    const model = TIER_TO_MODEL[input.model ?? 'haiku'];
-    const maxRetries = Math.max(0, Math.min(input.maxRetries ?? 1, 3));
+    const model = target?.modelId ?? TIER_TO_MODEL[input.model ?? 'haiku'];
+    const maxRetries = Number.isFinite(input.maxRetries) ? Math.max(0, Math.min(Math.floor(input.maxRetries!), 3)) : 1;
     const toolName = input.toolName ?? 'respond_with_structured_output';
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(toolName)) return { ok: false, error: 'Invalid structured tool name', tries: 0 };
 
     let lastError: string | null = null;
+    let tries = 0;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      input.signal?.throwIfAborted();
+      tries++;
       try {
         const userBlock = lastError
           ? `${input.user}\n\n[previous attempt's tool_input was invalid: ${lastError}]\nPlease produce a valid response.`
           : input.user;
 
-        const res = await this.client.messages.create({
+        const res = target ? await this.completeGateway(target, input, userBlock, toolName) : await abortable(() => this.client!.messages.create({
           model,
           max_tokens: 1500,
           system: input.system,
@@ -123,7 +155,8 @@ export class StructuredOutputService {
           ],
           tool_choice: { type: 'tool', name: toolName } as any, // 强制 LLM 用这个工具
           messages: [{ role: 'user', content: userBlock }],
-        });
+        }, { signal: input.signal }), input.signal);
+        input.signal?.throwIfAborted();
 
         this.router?.record({
           model,
@@ -134,12 +167,19 @@ export class StructuredOutputService {
           routerReason: input.reasonTag ?? 'structured_output',
         });
 
-        const toolUse = res.content.find((c: any) => c.type === 'tool_use');
-        if (!toolUse || (toolUse as any).name !== toolName) {
-          lastError = 'model did not invoke the structured tool';
+        // Some Messages-compatible providers return end_turn with a complete tool block.
+        // A valid-looking JSON object can also arrive in a truncated or paused turn.
+        if (res.stop_reason !== 'tool_use' && res.stop_reason !== 'end_turn') {
+          lastError = 'model did not complete its structured decision';
           continue;
         }
-        const data = (toolUse as any).input as T;
+        const tools = res.content.filter((block) => block.type === 'tool_use');
+        const toolUse = tools[0];
+        if (tools.length !== 1 || toolUse?.type !== 'tool_use' || toolUse.name !== toolName) {
+          lastError = 'model must invoke the structured tool exactly once';
+          continue;
+        }
+        const data = toolUse.input as T;
         // 二次 schema validation（防 Anthropic 偶尔越界）
         const validation = validateAgainstSchema(data, input.schema);
         if (!validation.ok) {
@@ -151,16 +191,39 @@ export class StructuredOutputService {
         else this.stats.retriedOk++;
         return { ok: true, data, tries: attempt + 1 };
       } catch (e: any) {
-        lastError = e.message ?? String(e);
+        input.signal?.throwIfAborted();
+        // SDK errors can contain request URLs, provider response text or prompts.
+        const status = Number(e?.status);
+        lastError = `structured provider request failed${Number.isInteger(status) && status >= 400 && status <= 599 ? ` (HTTP ${status})` : ''}`;
         this.logger.warn(`structured attempt ${attempt + 1} failed: ${lastError}`);
+        if (status === 401 || status === 403 || status === 404) break;
       }
     }
     this.stats.failed++;
-    return { ok: false, error: lastError ?? 'unknown', tries: maxRetries + 1 };
+    return { ok: false, error: lastError ?? 'unknown', tries };
   }
 
   getStats() {
     return { ...this.stats };
+  }
+
+  private async completeGateway(target: GatewayTarget, input: StructuredCompleteInput, user: string, toolName: string) {
+    const signal = input.signal ?? AbortSignal.timeout(60_000);
+    const answer = await abortable(() => this.transport!.complete(
+      target,
+      `${input.system}\nReturn the response by calling ${toolName} exactly once. Do not call any other tool.`,
+      [{ role: 'user', content: user }],
+      [{ name: toolName, description: 'Return the structured response.', input_schema: input.schema }],
+      signal, () => {}, { outputTokens: 1500 },
+    ), signal);
+    signal.throwIfAborted();
+    return {
+      usage: { input_tokens: answer.tokensIn, output_tokens: answer.tokensOut },
+      stop_reason: answer.truncated ? 'max_tokens' : 'tool_use',
+      content: !answer.truncated && answer.toolCalls.length === 1
+        ? [{ type: 'tool_use' as const, name: answer.toolCalls[0].name, input: JSON.parse(answer.toolCalls[0].arguments) }]
+        : [],
+    };
   }
 }
 

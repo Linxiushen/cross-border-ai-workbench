@@ -1,6 +1,8 @@
-import { Injectable, Logger, Optional, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma.service';
 import { EmbeddingService } from '../embedding/embedding.service';
+import { abortable } from '../../common/abortable';
+import { RetrievalExecutionContext, validateKnowledgeTags, validateRetrievalQuery } from './retrieval-context';
 
 // 分块策略: 每块 ~400 字 + 50 字 overlap，重叠区让"跨段语义"也能被命中
 const CHUNK_TARGET_CHARS = 400;
@@ -42,8 +44,8 @@ export class RagService {
   ) {}
 
   /**
-   * 把一段文本切块并入库为新 KnowledgeDoc。
-   * 同 tenantId + title 不去重 —— 由上层避免重复上传。
+   * 把文本切块并原子发布。任务重试传固定 docId；不同任务或直接上传不按标题去重。
+   * docId 只允许服务端构造，不从公开 DTO 接受；对应任务内容必须保持不变。
    */
   async ingest(input: {
     tenantId: string;
@@ -54,53 +56,81 @@ export class RagService {
     uri?: string;
     tags?: string[];
     mimeType?: string;
+    docId?: string;
+    signal?: AbortSignal;
   }): Promise<{ docId: string; chunkCount: number }> {
-    if (!input.text || input.text.length < 20) {
+    input.signal?.throwIfAborted();
+    validateKnowledgeTags(input.tags);
+    if (typeof input.text !== 'string' || input.text.trim().length < 20) {
       throw new BadRequestException('text too short');
     }
-    const doc = await this.prisma.knowledgeDoc.create({
-      data: {
-        tenantId: input.tenantId,
-        userId: input.userId ?? null,
-        title: input.title.slice(0, 200),
-        source: input.source ?? 'pasted',
-        uri: input.uri ?? null,
-        mimeType: input.mimeType ?? null,
-        tags: input.tags ?? [],
-        status: 'pending',
-      },
-    });
-
-    const chunks = chunkText(input.text);
-    if (chunks.length === 0) {
-      await this.prisma.knowledgeDoc.update({
-        where: { id: doc.id },
-        data: { status: 'failed', chunkCount: 0 },
+    if (input.text.length > 1_000_000) throw new BadRequestException('text exceeds indexing limit');
+    if (typeof input.title !== 'string' || !input.title.trim()) throw new BadRequestException('title is required');
+    if (input.docId !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.docId)) throw new BadRequestException('invalid document id');
+    // Detect truncation rather than silently publishing an incomplete document.
+    const chunks = chunkText(input.text, MAX_CHUNKS_PER_DOC + 1);
+    if (!chunks.length || chunks.length > MAX_CHUNKS_PER_DOC) throw new BadRequestException(`document exceeds ${MAX_CHUNKS_PER_DOC} chunks; split it before indexing`);
+    const where = { id: input.docId, tenantId: input.tenantId };
+    const assertOwner = (doc: { tenantId: string; userId: string | null; source: string | null; uri: string | null }) => {
+      if (doc.tenantId !== input.tenantId || doc.userId !== (input.userId ?? null)) throw new NotFoundException();
+      if (doc.source !== (input.source ?? 'pasted') || doc.uri !== (input.uri ?? null)) throw new ConflictException('document id belongs to a different ingestion source');
+    };
+    let docId: string | undefined;
+    try {
+      let doc = input.docId ? await abortable(() => this.prisma.knowledgeDoc.findFirst({ where }), input.signal) : null;
+      input.signal?.throwIfAborted();
+      if (!doc) {
+        try {
+          // Await creation even after cancellation so a late-created row can be finalized.
+          doc = await this.prisma.knowledgeDoc.create({ data: { ...(input.docId ? { id: input.docId } : {}),
+            tenantId: input.tenantId, userId: input.userId ?? null, title: input.title.trim().slice(0, 200),
+            source: input.source ?? 'pasted', uri: input.uri ?? null, mimeType: input.mimeType ?? null,
+            tags: input.tags ?? [], status: 'pending' } });
+        } catch (error) {
+          if (!input.docId || (error as { code?: string })?.code !== 'P2002') throw error;
+          doc = await this.prisma.knowledgeDoc.findFirst({ where });
+          if (!doc) throw new NotFoundException();
+        }
+      }
+      assertOwner(doc);
+      docId = doc.id;
+      input.signal?.throwIfAborted();
+      if (doc.status === 'ready') return { docId, chunkCount: doc.chunkCount };
+      const scope = { id: docId, tenantId: input.tenantId };
+      await this.prisma.knowledgeDoc.updateMany({ where: { ...scope, status: { not: 'ready' } }, data: { status: 'pending' } });
+      input.signal?.throwIfAborted();
+      const vectors = await abortable(() => this.embedding.embedBatch(chunks.map((c) => c.text), input.signal), input.signal);
+      input.signal?.throwIfAborted();
+      if (!Array.isArray(vectors) || vectors.length !== chunks.length || vectors.some((v) => !Array.isArray(v) || v.length !== this.embedding.dimensions || v.some((n) => !Number.isFinite(n)) || !v.some((n) => n !== 0))) {
+        throw new Error('embedding provider returned invalid or incompatible vectors');
+      }
+      return await this.prisma.$transaction(async (tx) => {
+        input.signal?.throwIfAborted();
+        // Conditional UPDATE acquires the document row lock. A concurrent retry
+        // waits, then rechecks status after the winning transaction commits.
+        const claim = await tx.knowledgeDoc.updateMany({ where: { ...scope, status: { not: 'ready' } }, data: { status: 'pending' } });
+        const current = await tx.knowledgeDoc.findFirst({ where: scope });
+        if (!current) throw new NotFoundException();
+        assertOwner(current);
+        if (current.status === 'ready') return { docId: docId!, chunkCount: current.chunkCount };
+        if (claim.count !== 1) throw new ConflictException('document is not available for indexing');
+        input.signal?.throwIfAborted();
+        await tx.knowledgeChunk.deleteMany({ where: { docId, tenantId: input.tenantId } });
+        await tx.knowledgeChunk.createMany({ data: chunks.map((c, i) => ({ docId: docId!, tenantId: input.tenantId,
+          ordinal: c.ordinal, text: c.text, embedding: vectors[i], textEmbedding: vectors[i] })) });
+        input.signal?.throwIfAborted();
+        await tx.knowledgeDoc.updateMany({ where: scope, data: { status: 'ready', chunkCount: chunks.length } });
+        return { docId: docId!, chunkCount: chunks.length };
       });
-      return { docId: doc.id, chunkCount: 0 };
+    } catch (error) {
+      if (docId) {
+        try {
+          // Never overwrite a successful concurrent retry or another tenant's row.
+          await this.prisma.knowledgeDoc.updateMany({ where: { id: docId, tenantId: input.tenantId, status: { not: 'ready' } }, data: { status: 'failed', chunkCount: 0 } });
+        } catch { this.logger.error('Unable to persist failed knowledge indexing status'); }
+      }
+      throw error;
     }
-
-    // Embed in batches (EmbeddingService 单次性 batch 处理；mock provider 也是 O(n) 但快)
-    const texts = chunks.map((c) => c.text);
-    const vectors = await this.embedding.embedBatch(texts);
-
-    await this.prisma.knowledgeChunk.createMany({
-      data: chunks.map((c, i) => ({
-        docId: doc.id,
-        tenantId: input.tenantId,
-        ordinal: c.ordinal,
-        text: c.text,
-        embedding: vectors[i] ?? [],
-        textEmbedding: vectors[i] ?? [],
-      })),
-    });
-
-    await this.prisma.knowledgeDoc.update({
-      where: { id: doc.id },
-      data: { status: 'ready', chunkCount: chunks.length },
-    });
-
-    return { docId: doc.id, chunkCount: chunks.length };
   }
 
   /**
@@ -109,29 +139,48 @@ export class RagService {
    *   - HyDE: 传 hydeAnswer (假想答案)，embed 那个去检索 —— 通常召回质量比直接 query 好 ~30%
    *   - tags 过滤：只在带特定 tag 的 doc 里查
    */
-  async retrieve(input: {
-    tenantId: string;
+  async hasIndexedContent(tenantId: string, tags?: string[], signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted();
+    validateKnowledgeTags(tags);
+    const row = await abortable(() => this.prisma.knowledgeChunk.findFirst({
+      where: this.indexedContentWhere(tenantId, tags),
+      select: { id: true },
+    }), signal);
+    signal?.throwIfAborted();
+    return !!row;
+  }
+
+  private indexedContentWhere(tenantId: string, tags?: string[]) {
+    return {
+      tenantId,
+      doc: { tenantId, status: 'ready', ...(tags?.length ? { tags: { hasSome: tags } } : {}) },
+    };
+  }
+
+  async retrieve(input: RetrievalExecutionContext & {
     query: string;
     hydeAnswer?: string;
     tags?: string[];
     topK?: number;
     floor?: number;
   }): Promise<RetrieveResult[]> {
+    input.signal?.throwIfAborted();
+    validateRetrievalQuery(input.query);
+    validateKnowledgeTags(input.tags);
     const topK = Math.min(input.topK ?? 5, 20);
     const floor = input.floor ?? 0.05;
     const queryText = input.hydeAnswer ?? input.query;
-    const qVec = await this.embedding.embed(queryText);
+    const qVec = await abortable(() => this.embedding.embed(queryText, input.signal), input.signal);
+    input.signal?.throwIfAborted();
 
     // 拉 candidates: 同 tenant + 可选 tag 过滤
-    const where: any = { tenantId: input.tenantId };
-    if (input.tags && input.tags.length > 0) {
-      where.doc = { tags: { hasSome: input.tags } };
-    }
-    const candidates = await this.prisma.knowledgeChunk.findMany({
+    const where = this.indexedContentWhere(input.tenantId, input.tags);
+    const candidates = await abortable(() => this.prisma.knowledgeChunk.findMany({
       where,
       include: { doc: { select: { title: true, tags: true } } },
       take: 1000, // 在前 1000 个 chunks 里算 cosine（生产 pgvector 用 <-> 索引）
-    });
+    }), input.signal);
+    input.signal?.throwIfAborted();
 
     const scored = candidates
       .map((c) => ({
@@ -195,7 +244,7 @@ export class RagService {
  *   3. 仍 > 400: 硬切（极端情况）
  *   4. 相邻块加 OVERLAP（防"答案恰好在边界"）
  */
-export function chunkText(raw: string): Array<{ ordinal: number; text: string }> {
+export function chunkText(raw: string, limit = MAX_CHUNKS_PER_DOC): Array<{ ordinal: number; text: string }> {
   const text = raw.trim();
   if (text.length === 0) return [];
 
@@ -240,6 +289,6 @@ export function chunkText(raw: string): Array<{ ordinal: number; text: string }>
     withOverlap.push(prev ? prev + ' … ' + fine[i] : fine[i]);
   }
   return withOverlap
-    .slice(0, MAX_CHUNKS_PER_DOC)
+    .slice(0, limit)
     .map((text, ordinal) => ({ ordinal, text }));
 }

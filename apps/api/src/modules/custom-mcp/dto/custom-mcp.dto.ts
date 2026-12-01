@@ -54,7 +54,7 @@ export class CreateCustomMcpToolDto {
   method?: 'GET' | 'POST';
 
   @ApiPropertyOptional({
-    description: '可选: 完整 Authorization 头，例如 "Bearer xxx"；明文保存（仅租户自己可见）',
+    description: '可选: 完整 Authorization 头，例如 "Bearer xxx"；加密保存，API 仅返回是否已配置',
   })
   @IsOptional()
   @IsString()

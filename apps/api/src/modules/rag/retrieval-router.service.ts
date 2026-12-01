@@ -1,10 +1,12 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import { StructuredOutputService } from '../structured/structured-output.service';
 import { RagService, RetrieveResult } from './rag.service';
 import { HydeRerankService } from './hyde-rerank.service';
 import { CragService } from './crag.service';
 import { FeatureFlagService } from '../flag/feature-flag.service';
+import { abortable } from '../../common/abortable';
+import { retrievalContext, RetrievalExecutionContext } from './retrieval-context';
 
 const StrategySchema = z.object({
   strategy: z.enum(['none', 'naive', 'hyde', 'crag']),
@@ -96,7 +98,9 @@ export class RetrievalRouterService {
    * 分类一个 query 应该走哪种策略.
    * Fail-open: 没有 structured / 调用失败 → 默认 hyde (适中)。
    */
-  async classify(query: string): Promise<{ strategy: RetrievalStrategy; reason: string }> {
+  async classify(query: string, execution?: RetrievalExecutionContext): Promise<{ strategy: RetrievalStrategy; reason: string }> {
+    execution?.signal?.throwIfAborted();
+    if (execution?.connectionId && !this.structured) throw new BadRequestException('所选模型的结构化检索服务不可用');
     this.classifyCalls += 1;
     if (!this.structured || !query || query.length < 3) {
       this.stats.fallbackDefault++;
@@ -107,16 +111,19 @@ export class RetrievalRouterService {
       this.stats.naive++;
       return { strategy: 'naive', reason: 'short keyword-style input → naive' };
     }
-    const r = await this.structured.completeZod({
+    const r = await abortable(() => this.structured!.completeZod({
+      ...execution,
       system: CLASSIFY_SYSTEM,
       user: `<question>${query.slice(0, 800)}</question>`,
       model: 'haiku',
       reasonTag: 'retrieval_router_classify',
+      maxRetries: 0,
       schema: StrategySchema,
-    });
+    }), execution?.signal);
+    execution?.signal?.throwIfAborted();
     if (!r.ok) {
       this.stats.fallbackDefault++;
-      return { strategy: 'hyde', reason: `classifier failed: ${r.error} — defaulting to hyde` };
+      return { strategy: 'hyde', reason: 'classifier unavailable — defaulting to hyde' };
     }
     this.stats[r.data.strategy]++;
     return { strategy: r.data.strategy, reason: r.data.reason };
@@ -126,9 +133,7 @@ export class RetrievalRouterService {
    * 一站式: 分类 + 按策略执行 retrieve.
    * 返回的 results 可能是空 (strategy=none) 或 0..topK 个.
    */
-  async retrieveAdaptive(input: {
-    tenantId: string;
-    userId?: string;
+  async retrieveAdaptive(input: RetrievalExecutionContext & {
     query: string;
     tags?: string[];
     topK?: number;
@@ -140,12 +145,16 @@ export class RetrievalRouterService {
     results: RetrieveResult[];
     confidence?: 'high' | 'medium' | 'low';
   }> {
-    const { strategy: classifiedAs, reason: classifyReason } = await this.classify(input.query);
+    input.signal?.throwIfAborted();
+    const execution = retrievalContext(input);
+    const { strategy: classifiedAs, reason: classifyReason } = await this.classify(input.query, execution);
+    input.signal?.throwIfAborted();
     // FeatureFlag gating —— 决策完后看 flag 是否允许该策略
-    const { strategy, gated } = await this.applyFeatureFlags(classifiedAs, {
+    const { strategy, gated } = await abortable(() => this.applyFeatureFlags(classifiedAs, {
       tenantId: input.tenantId,
       userId: input.userId,
-    });
+    }), input.signal);
+    input.signal?.throwIfAborted();
     const reason = gated ? `${classifyReason} (gated → ${strategy})` : classifyReason;
     const topK = input.topK ?? 5;
     switch (strategy) {
@@ -153,19 +162,19 @@ export class RetrievalRouterService {
         return { strategy, classifiedAs, gated, reason, results: [] };
       case 'naive': {
         const r = this.rag
-          ? await this.rag.retrieve({ tenantId: input.tenantId, query: input.query, tags: input.tags, topK })
+          ? await abortable(() => this.rag!.retrieve({ ...execution, query: input.query, tags: input.tags, topK }), input.signal)
           : [];
         return { strategy, classifiedAs, gated, reason, results: r };
       }
       case 'hyde': {
         const r = this.hyde
-          ? await this.hyde.retrieveHydeRerank({ tenantId: input.tenantId, query: input.query, tags: input.tags, topK })
+          ? await abortable(() => this.hyde!.retrieveHydeRerank({ ...execution, query: input.query, tags: input.tags, topK }), input.signal)
           : { results: [] };
         return { strategy, classifiedAs, gated, reason, results: r.results };
       }
       case 'crag': {
         const r = this.crag
-          ? await this.crag.retrieve({ tenantId: input.tenantId, query: input.query, tags: input.tags, topK })
+          ? await abortable(() => this.crag!.retrieve({ ...execution, query: input.query, tags: input.tags, topK }), input.signal)
           : { results: [], confidence: 'low' as const };
         return { strategy, classifiedAs, gated, reason, results: r.results, confidence: r.confidence };
       }

@@ -63,19 +63,19 @@ export default function WorkflowsListPage() {
   };
 
   return (
-    <main className="px-6 sm:px-10 py-12 max-w-6xl mx-auto">
+    <main className="mx-auto max-w-7xl px-4 py-6 sm:px-8 sm:py-8">
       <PageHeader
         eyebrow="Automation"
         title="工作流"
-        subtitle="用拖拽式 DAG 编排你自己的 agent pipeline · 或从下方专业模板一键开干"
+        subtitle="连接能力，编排任务。把重复的工作交给自动化。"
         actions={<Button onClick={() => setPickerOpen(true)}>+ 新建工作流</Button>}
       />
 
       {/* ─── 专业模板:直接铺在页面上,不用打开模态 ─── */}
-      <section className="mb-12">
+      <section className="mb-8">
         <SectionTitle
-          title="📚 专业模板"
-          hint="基于 2026 Amazon Seller SOP · 一键创建,改两个关键词就能跑"
+          title="从一个好流程开始"
+          hint="为跨境业务准备的任务模板，按你的需求自由调整"
           actions={<span className="text-xs text-ink-400">共 {WORKFLOW_TEMPLATES.length} 个</span>}
         />
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -121,13 +121,13 @@ export default function WorkflowsListPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {items.map((w) => (
             <Link key={w.id} href={`/workflows/${w.id}`} className="group relative">
-              <Card interactive className="p-5 h-full">
+              <Card interactive className="h-full p-6">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="font-serif text-lg text-ink-900 truncate">{w.name}</div>
+                  <div className="truncate text-lg font-semibold text-ink-900">{w.name}</div>
                   <button
                     onClick={(e) => remove(e, w)}
                     aria-label="删除工作流"
-                    className="opacity-0 group-hover:opacity-100 transition-opacity text-ink-300 hover:text-red-500 text-sm flex-shrink-0 -mt-0.5 -mr-1 p-1"
+                    className="-mr-1 -mt-0.5 shrink-0 rounded-full p-2 text-sm text-ink-400 opacity-0 transition-opacity hover:text-red-500 focus:opacity-100 group-hover:opacity-100 max-md:opacity-100"
                   >
                     🗑
                   </button>
@@ -173,7 +173,7 @@ function TemplatePicker({
       onClick={onClose}
     >
       <div
-        className="bg-cream-50 border border-cream-400 rounded-2xl shadow-lift w-full max-w-4xl max-h-[88vh] overflow-hidden flex flex-col"
+        className="material-card flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-[28px]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-6 py-5 border-b border-cream-400 flex items-start justify-between">
@@ -258,11 +258,11 @@ function TemplateCard({
     <button
       onClick={onPick}
       disabled={disabled || loading}
-      className="group relative text-left bg-white border border-cream-400/60 rounded-xl p-5 overflow-hidden
+      className={`group relative overflow-hidden rounded-[24px] border border-white/80 p-6 text-left shadow-soft ${tpl.category === '上架' ? 'tone-lavender' : tpl.category === '日常运营' ? 'tone-butter' : tpl.category === '优化' ? 'tone-mint' : tpl.category === '风险' ? 'tone-peach' : 'tone-lavender'}
                  transition-all duration-200
                  hover:border-claude-300 hover:-translate-y-[1px] hover:shadow-lift
                  disabled:opacity-50 disabled:cursor-not-allowed
-                 focus-visible:outline-none focus-visible:shadow-ringClaude"
+                 focus-visible:outline-none focus-visible:shadow-ringClaude`}
     >
       <div className="flex items-center justify-between mb-2">
         <Chip tone={catTone[tpl.category]}>{tpl.category}</Chip>
@@ -270,7 +270,7 @@ function TemplateCard({
           {tpl.graph.nodes.length} 节点 · {tpl.graph.edges.length} 连线
         </span>
       </div>
-      <h3 className="font-serif text-lg text-ink-900 leading-snug">{tpl.name}</h3>
+      <h3 className="text-lg font-semibold leading-snug text-ink-900">{tpl.name}</h3>
       <p className="text-sm text-ink-600 mt-2 leading-relaxed">{tpl.tagline}</p>
       <div className="mt-3 pt-3 border-t border-cream-400/50 text-xs space-y-1">
         <div className="text-ink-500">
@@ -280,7 +280,6 @@ function TemplateCard({
           <span className="text-ink-400">耗时 ·</span> {tpl.duration}
         </div>
       </div>
-      <div aria-hidden className="absolute bottom-0 left-0 h-[2px] bg-claude-orange w-0 group-hover:w-full transition-all duration-500" />
       {loading && <LoadingOverlay />}
     </button>
   );

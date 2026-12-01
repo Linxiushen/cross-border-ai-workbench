@@ -181,7 +181,7 @@ export function ExpressionEditor({
           'disabled:bg-cream-100 disabled:text-ink-400 ' +
           'resize-y font-mono text-[12.5px] leading-[1.45rem]'
         }
-        style={{ color: 'rgba(0,0,0,0.84)' }}
+        style={{ color: 'rgb(var(--fg))' }}
       />
       {open && suggestions.length > 0 && (
         <div
@@ -252,12 +252,12 @@ function renderHighlight(text: string, nodes: CanvasNode[], isTemplate: boolean)
     if (open > i) out.push(escapeHtml(text.slice(i, open)));
     const close = text.indexOf('}}', open + 2);
     if (close === -1) {
-      out.push(`<span style="color:#7c3aed">${escapeHtml(text.slice(open))}</span>`);
+      out.push(`<span style="color:var(--chart-1)">${escapeHtml(text.slice(open))}</span>`);
       break;
     }
-    out.push(`<span style="color:#7c3aed">{{</span>`);
+    out.push(`<span style="color:var(--chart-1)">{{</span>`);
     out.push(highlightExprSegment(text.slice(open + 2, close), idents));
-    out.push(`<span style="color:#7c3aed">}}</span>`);
+    out.push(`<span style="color:var(--chart-1)">}}</span>`);
     i = close + 2;
   }
   return out.join('');
@@ -279,7 +279,7 @@ function highlightExprSegment(text: string, idents: Set<string>): string {
         else j++;
       }
       j = Math.min(j + 1, n);
-      out.push(`<span style="color:#059669">${escapeHtml(text.slice(i, j))}</span>`);
+      out.push(`<span style="color:var(--chart-2)">${escapeHtml(text.slice(i, j))}</span>`);
       i = j;
       continue;
     }
@@ -287,7 +287,7 @@ function highlightExprSegment(text: string, idents: Set<string>): string {
     if (/\d/.test(ch)) {
       let j = i;
       while (j < n && /[\d._]/.test(text[j])) j++;
-      out.push(`<span style="color:#0891b2">${escapeHtml(text.slice(i, j))}</span>`);
+      out.push(`<span style="color:var(--chart-4)">${escapeHtml(text.slice(i, j))}</span>`);
       i = j;
       continue;
     }
@@ -298,10 +298,10 @@ function highlightExprSegment(text: string, idents: Set<string>): string {
       const ident = text.slice(i, j);
       const head = ident.split('.')[0];
       const isFn = j < n && text[j] === '(' && FN_NAMES.has(head);
-      let color = '#3D3935';
-      if (isFn) color = '#7c3aed';
-      else if (idents.has(head)) color = '#CC785C';
-      else if (SCOPE_NAMES.has(head)) color = '#d97706';
+      let color = 'rgb(var(--fg))';
+      if (isFn) color = 'var(--chart-1)';
+      else if (idents.has(head)) color = 'var(--chart-2)';
+      else if (SCOPE_NAMES.has(head)) color = 'var(--chart-3)';
       out.push(`<span style="color:${color}">${escapeHtml(ident)}</span>`);
       i = j;
       continue;
@@ -310,7 +310,7 @@ function highlightExprSegment(text: string, idents: Set<string>): string {
     if ('!=<>+-*/%&|'.includes(ch)) {
       let j = i + 1;
       while (j < n && '!=<>+-*/%&|'.includes(text[j])) j++;
-      out.push(`<span style="color:#6B6862">${escapeHtml(text.slice(i, j))}</span>`);
+      out.push(`<span style="color:rgb(var(--fg-muted))">${escapeHtml(text.slice(i, j))}</span>`);
       i = j;
       continue;
     }

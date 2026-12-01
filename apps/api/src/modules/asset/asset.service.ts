@@ -2,8 +2,7 @@ import { Injectable, NotFoundException, ForbiddenException, BadRequestException,
 import { PrismaService } from '../../common/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { canonicalMime, isAllowedMime, SUPPORTED_HINT } from './file-types';
-
-const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+import { MAX_UPLOAD_BYTES } from './upload-limits';
 
 @Injectable()
 export class AssetService {
@@ -21,19 +20,21 @@ export class AssetService {
     mimeType: string;
     sizeBytes?: number;
   }) {
-    if (opts.sizeBytes && opts.sizeBytes > MAX_UPLOAD_BYTES) {
+    if (opts.sizeBytes !== undefined && (!Number.isSafeInteger(opts.sizeBytes) || opts.sizeBytes < 1 || opts.sizeBytes > MAX_UPLOAD_BYTES)) {
       throw new BadRequestException(`File too large (max ${MAX_UPLOAD_BYTES / 1024 / 1024} MB)`);
     }
+    const mime = canonicalMime(opts.filename, opts.mimeType);
+    if (!isAllowedMime(mime)) throw new BadRequestException(`不支持的文件类型。支持：${SUPPORTED_HINT}`);
 
     const key = this.storage.buildKey(opts.tenantId, 'upload', opts.filename);
-    const presign = await this.storage.createUploadUrl({ key, mimeType: opts.mimeType });
+    const presign = await this.storage.createUploadUrl({ key, mimeType: mime, contentLength: opts.sizeBytes });
 
     const asset = await this.prisma.asset.create({
       data: {
         tenantId: opts.tenantId,
         userId: opts.userId,
         kind: 'upload',
-        mimeType: opts.mimeType,
+        mimeType: mime,
         sizeBytes: opts.sizeBytes ? BigInt(opts.sizeBytes) : null,
         storageUrl: `s3://${this.storage.bucket}/${key}`,
         cdnUrl: presign.publicUrl,
@@ -49,7 +50,7 @@ export class AssetService {
       uploadUrl: presign.uploadUrl,
       publicUrl: presign.publicUrl,
       expiresIn: presign.expiresIn,
-      headers: { 'Content-Type': opts.mimeType },
+      headers: { 'Content-Type': mime },
     };
   }
 
@@ -57,12 +58,23 @@ export class AssetService {
     const asset = await this.prisma.asset.findUnique({ where: { id: assetId } });
     if (!asset) throw new NotFoundException('asset not found');
     if (asset.tenantId !== tenantId) throw new ForbiddenException('cross-tenant access denied');
+    if (asset.kind !== 'upload') throw new BadRequestException('only upload assets can be confirmed');
 
     const key = (asset.metadata as any)?.key;
     if (!key) throw new BadRequestException('asset has no storage key');
 
     const head = await this.storage.headObject(key);
     if (!head) throw new BadRequestException('object not yet uploaded to storage');
+    if (!Number.isSafeInteger(head.size) || head.size < 1 || head.size > MAX_UPLOAD_BYTES) {
+      throw new BadRequestException('Stored file is empty or exceeds the 50 MB limit');
+    }
+    if (asset.sizeBytes != null && BigInt(head.size) !== asset.sizeBytes) {
+      throw new BadRequestException('Stored file size does not match the upload intent');
+    }
+    const storedMime = (head.contentType ?? '').split(';')[0].trim().toLowerCase();
+    if (storedMime !== asset.mimeType || !isAllowedMime(storedMime)) {
+      throw new BadRequestException('Stored content type does not match the upload intent');
+    }
 
     const updated = await this.prisma.asset.update({
       where: { id: assetId },

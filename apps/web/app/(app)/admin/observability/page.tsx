@@ -1,8 +1,9 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { getToken } from '@/lib/api';
+import { request } from '@/lib/api';
+import { createLatestRequestGuard } from '@/lib/latest-request';
 import { toast } from '@/components/ui/toast';
 
 const CostSeriesChart = dynamic(
@@ -46,16 +47,6 @@ type Span = {
   runTraceId: string;
 };
 
-async function fetchJson<T>(path: string): Promise<T | null> {
-  try {
-    const r = await fetch(path, { headers: { Authorization: `Bearer ${getToken()}` } });
-    if (!r.ok) return null;
-    return (await r.json()) as T;
-  } catch {
-    return null;
-  }
-}
-
 export default function ObservabilityPage() {
   return (
     <Suspense fallback={null}>
@@ -74,6 +65,7 @@ function Inner() {
   const [loading, setLoading] = useState(true);
   const [spanQuery, setSpanQuery] = useState('');
   const [lastLoadedAt, setLastLoadedAt] = useState<Date | null>(null);
+  const loadRequests = useRef(createLatestRequestGuard());
 
   // hydrate range from URL
   useEffect(() => {
@@ -91,22 +83,30 @@ function Inner() {
   }, [range]);
 
   const load = useCallback(async () => {
+    const ticket = loadRequests.current.begin();
     setLoading(true);
-    const [a, b, c, d, e] = await Promise.all([
-      fetchJson<any[]>(`/api/v1/agent/traces/cost-series?days=${range}`),
-      fetchJson<any[]>(`/api/v1/agent/traces/cost-by-model?days=${range}`),
-      fetchJson<any[]>(`/api/v1/agent/traces/cost-by-tool?days=${range}`),
-      fetchJson<Latency>(`/api/v1/agent/traces/latency-percentiles?days=${range}`),
-      fetchJson<Span[]>(`/api/v1/agent/traces/top-spans?days=${range}`),
-    ]);
-    setSeries(a);
-    setByModel(b);
-    setByTool(c);
-    setLatency(d);
-    setTopSpans(e);
-    setLastLoadedAt(new Date());
-    setLoading(false);
-    if (!a && !b && !d) toast.error('观测数据加载失败');
+    try {
+      const [seriesResult, modelResult, toolResult, latencyResult, spansResult] = await Promise.allSettled([
+        request<any[]>(`/agent/traces/cost-series?days=${range}`, { signal: ticket.signal }),
+        request<any[]>(`/agent/traces/cost-by-model?days=${range}`, { signal: ticket.signal }),
+        request<any[]>(`/agent/traces/cost-by-tool?days=${range}`, { signal: ticket.signal }),
+        request<Latency>(`/agent/traces/latency-percentiles?days=${range}`, { signal: ticket.signal }),
+        request<Span[]>(`/agent/traces/top-spans?days=${range}`, { signal: ticket.signal }),
+      ]);
+      if (!loadRequests.current.isCurrent(ticket)) return;
+
+      let successCount = 0;
+      if (seriesResult.status === 'fulfilled') { setSeries(seriesResult.value); successCount += 1; }
+      if (modelResult.status === 'fulfilled') { setByModel(modelResult.value); successCount += 1; }
+      if (toolResult.status === 'fulfilled') { setByTool(toolResult.value); successCount += 1; }
+      if (latencyResult.status === 'fulfilled') { setLatency(latencyResult.value); successCount += 1; }
+      if (spansResult.status === 'fulfilled') { setTopSpans(spansResult.value); successCount += 1; }
+      if (successCount > 0) setLastLoadedAt(new Date());
+      if (successCount === 0) toast.error('观测数据加载失败');
+    } finally {
+      if (loadRequests.current.isCurrent(ticket)) setLoading(false);
+      loadRequests.current.finish(ticket);
+    }
   }, [range]);
 
   // model breakdown totals — show top 3 share inline
@@ -149,7 +149,8 @@ function Inner() {
   }, [load]);
 
   useEffect(() => {
-    load();
+    void load();
+    return () => loadRequests.current.cancel();
   }, [load]);
 
   return (
@@ -158,7 +159,7 @@ function Inner() {
         <div className="text-[10px] uppercase tracking-eyebrow text-claude-orange font-medium mb-1">
           ADMIN · OBSERVABILITY
         </div>
-        <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">Agent 可观测面板</h1>
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">Agent 可观测面板</h1>
         <p className="text-sm text-ink-500 mt-2">
           基于 AgentRunTrace + ToolCallSpan 的实时聚合 · 仅管理员可见
         </p>

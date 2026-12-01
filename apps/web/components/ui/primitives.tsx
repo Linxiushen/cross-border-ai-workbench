@@ -13,19 +13,18 @@ type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 type ButtonSize = 'sm' | 'md';
 
 const BTN_VARIANT: Record<ButtonVariant, string> = {
-  // primary 走品牌橙;hover 轻微 lift + 加深一档,active 时回压。看着像物理按键。
   primary:
-    'bg-claude-orange text-white shadow-soft hover:bg-claude-600 hover:shadow-lift hover:-translate-y-[1px] active:translate-y-0 active:shadow-soft disabled:bg-claude-200 disabled:shadow-none disabled:hover:translate-y-0',
+    'material-button border border-ink-900 bg-ink-900 text-white hover:border-ink-800 hover:bg-ink-800 disabled:border-ink-300 disabled:bg-ink-300',
   secondary:
-    'bg-white border border-cream-400 text-ink-700 hover:border-ink-400 hover:bg-cream-50 hover:shadow-soft active:bg-cream-100 disabled:opacity-50',
+    'border border-white bg-white text-ink-700 shadow-soft hover:border-cream-300 hover:bg-cream-100 active:bg-cream-200 disabled:opacity-50',
   ghost:
     'text-ink-600 hover:bg-cream-200/70 hover:text-ink-900 active:bg-cream-300/60 disabled:opacity-50',
   danger:
-    'bg-red-600 text-white shadow-soft hover:bg-red-700 hover:-translate-y-[1px] active:translate-y-0 disabled:bg-red-300',
+    'border border-red-600 bg-red-600 text-white hover:border-red-700 hover:bg-red-700 disabled:border-red-300 disabled:bg-red-300',
 };
 const BTN_SIZE: Record<ButtonSize, string> = {
-  sm: 'px-3 py-1.5 text-xs',
-  md: 'px-4 py-2 text-sm',
+  sm: 'h-9 px-4 text-xs',
+  md: 'h-10 px-5 text-sm',
 };
 
 export function Button({
@@ -46,8 +45,8 @@ export function Button({
       {...props}
       disabled={disabled || loading}
       className={cn(
-        // 关键加:transition-all + focus-visible 橙色环 + disabled 取消所有 hover 效果
-        'inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-all duration-150 will-change-transform',
+        'inline-flex items-center justify-center gap-2 rounded-full font-medium active:scale-[0.98]',
+        'transition-[background-color,border-color,color,box-shadow,transform] duration-150',
         'focus-visible:outline-none focus-visible:shadow-ringClaude',
         'disabled:cursor-not-allowed',
         BTN_VARIANT[variant],
@@ -72,10 +71,9 @@ export function Card({
     <div
       {...props}
       className={cn(
-        'bg-white border border-cream-400 rounded-xl shadow-soft',
-        // 可点击/可悬停的卡片(列表项/选项卡)挂 interactive,自动获得 hover 抬升 + 边色变橙
+        'material-card rounded-xl border border-white/80 bg-white',
         interactive &&
-          'transition-all duration-200 hover:border-claude-300 hover:shadow-lift hover:-translate-y-[1px] cursor-pointer',
+          'cursor-pointer transition-[background-color,box-shadow] duration-150 hover:shadow-lift',
         className,
       )}
     >
@@ -92,9 +90,10 @@ export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttribute
         ref={ref}
         {...props}
         className={cn(
-          'w-full px-3.5 py-2.5 bg-cream-50 border border-cream-400 rounded-lg text-sm text-ink-900 placeholder-ink-400',
-          // 聚焦:bg 翻白 + 边变橙 + 加 ring(橙色 18% 透明环),错开浏览器默认蓝框
-          'focus:outline-none focus:border-claude-500 focus:bg-white focus:shadow-ringClaude transition-all duration-150',
+          'material-input h-11 w-full rounded-[14px] border border-cream-300/70 bg-cream-100 px-3.5 text-sm text-ink-900 placeholder-ink-400 shadow-inset',
+          'transition-[background-color,border-color,box-shadow] duration-150',
+          'focus:border-claude-300 focus:bg-white focus:outline-none focus:shadow-ringClaude',
+          'disabled:cursor-not-allowed disabled:bg-cream-200 disabled:text-ink-400',
           className,
         )}
       />
@@ -102,12 +101,27 @@ export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttribute
   },
 );
 
+type FieldControlProps = {
+  id?: string;
+  'aria-describedby'?: string;
+};
+
 export function Field({ label, htmlFor, hint, children }: { label: string; htmlFor?: string; hint?: string; children: React.ReactNode }) {
+  const generatedId = React.useId();
+  const child = React.Children.count(children) === 1 && React.isValidElement<FieldControlProps>(children)
+    ? children
+    : null;
+  const controlId = htmlFor ?? child?.props.id ?? generatedId;
+  const hintId = hint ? `${controlId}-hint` : undefined;
+  const describedBy = [child?.props['aria-describedby'], hintId].filter(Boolean).join(' ') || undefined;
+
   return (
-    <div className="space-y-1">
-      <label htmlFor={htmlFor} className="block text-xs font-medium text-ink-600">{label}</label>
-      {children}
-      {hint && <p className="text-[11px] text-ink-400">{hint}</p>}
+    <div className="space-y-1.5">
+      <label htmlFor={child ? controlId : htmlFor} className="block text-xs font-medium text-ink-600">{label}</label>
+      {child
+        ? React.cloneElement(child, { id: controlId, 'aria-describedby': describedBy })
+        : children}
+      {hint && <p id={hintId} className="text-[11px] text-ink-400">{hint}</p>}
     </div>
   );
 }
@@ -146,8 +160,8 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center text-center py-16 px-6">
-      <div className="text-4xl mb-3 opacity-80">{icon}</div>
+    <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+      <div className="mb-3 text-2xl opacity-70">{icon}</div>
       <div className="text-sm font-medium text-ink-700">{title}</div>
       {hint && <div className="text-xs text-ink-400 mt-1 max-w-sm">{hint}</div>}
       {action && <div className="mt-4">{action}</div>}
@@ -157,7 +171,7 @@ export function EmptyState({
 
 // ─── Skeleton —— 闪光条而不是单纯脉动,更"加载中"的体感 ───
 export function Skeleton({ className }: { className?: string }) {
-  return <div className={cn('relative overflow-hidden rounded-md bg-cream-300/60 shimmer-fx', className)} />;
+  return <div className={cn('shimmer-fx relative overflow-hidden rounded bg-cream-300/60', className)} />;
 }
 
 // ─── PageContainer —— 页面宽度与响应式留白的统一入口 ───
@@ -186,7 +200,7 @@ export function PageContainer({
     <Component
       {...props}
       className={cn(
-        'mx-auto w-full min-w-0 px-4 py-8 sm:px-6 lg:px-10 lg:py-12',
+        'page-container mx-auto w-full min-w-0 px-4 py-6 sm:px-7 sm:py-7 xl:px-9 xl:py-8',
         PAGE_CONTAINER_WIDTH[width],
         className,
       )}
@@ -199,10 +213,9 @@ export function PageContainer({
 // ─── 章节眉头 / Eyebrow —— 落地与营销页用,印刷感小标签 ───
 export function Eyebrow({ children }: { children: React.ReactNode }) {
   return (
-    <span className="inline-flex items-center gap-2 text-[11px] uppercase tracking-eyebrow text-ink-500">
-      <span className="w-1.5 h-1.5 bg-claude-orange rounded-full" />
+    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-ink-500">
+      <span className="h-1.5 w-1.5 rounded-full bg-claude-400" aria-hidden />
       {children}
-      <span className="w-1.5 h-1.5 bg-claude-orange rounded-full" />
     </span>
   );
 }
@@ -212,11 +225,10 @@ export function Eyebrow({ children }: { children: React.ReactNode }) {
  * 用法:
  *   <PageHeader eyebrow="Workspace" title="工作流" subtitle="把流程编排成可运行 DAG" actions={<Button>新建</Button>} />
  * 设计:
- *   - eyebrow 小标签(uppercase + tracking)给章节定位
- *   - 衬线大标题 + 标题后小橙点(品牌签名)
- *   - 副标题 ink-500,留白节奏 mt-2
- *   - 右侧 actions 槽位放主按钮/筛选
- *   - 整体 fade-up 进场
+ *   - eyebrow 用细品牌色竖线标记页面归属
+ *   - 20–24px 无衬线标题保持工作台密度
+ *   - 副标题使用 ink-500,与标题紧密成组
+ *   - 右侧 actions 槽位放主按钮或筛选
  */
 export function PageHeader({
   eyebrow,
@@ -234,22 +246,21 @@ export function PageHeader({
   return (
     <div
       className={cn(
-        'mb-8 flex flex-col items-start gap-4 animate-fade-up sm:mb-10 sm:flex-row sm:items-end sm:justify-between',
+        'page-heading mb-7 flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between',
         className,
       )}
     >
       <div className="min-w-0">
         {eyebrow && (
-          <div className="text-[11px] uppercase tracking-eyebrow text-ink-500 font-medium mb-3 inline-flex items-center gap-2">
-            <span className="w-1 h-1 bg-claude-orange rounded-full" />
+          <div className="mb-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-ink-500">
+            <span className="h-1.5 w-1.5 rounded-full bg-claude-400" aria-hidden />
             {eyebrow}
           </div>
         )}
-        <h1 className="font-serif text-3xl md:text-4xl text-ink-900 tracking-tightish">
+        <h1 className="font-sans text-2xl font-semibold tracking-tight text-ink-900 sm:text-[28px] sm:leading-9">
           {title}
-          <span className="text-claude-orange">.</span>
         </h1>
-        {subtitle && <p className="mt-2 text-ink-500 text-sm md:text-base max-w-2xl">{subtitle}</p>}
+        {subtitle && <p className="mt-1 max-w-2xl text-sm leading-5 text-ink-500">{subtitle}</p>}
       </div>
       {actions && (
         <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:shrink-0 sm:justify-end">
@@ -275,13 +286,13 @@ export function SectionTitle({
   return (
     <div
       className={cn(
-        'mb-4 flex flex-col items-start gap-3 sm:flex-row sm:items-baseline sm:justify-between',
+        'mb-3 flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between',
         className,
       )}
     >
       <div className="min-w-0">
-        <h2 className="font-serif text-xl text-ink-900">{title}</h2>
-        {hint && <p className="text-xs text-ink-400 mt-0.5">{hint}</p>}
+        <h2 className="font-sans text-sm font-semibold text-ink-900">{title}</h2>
+        {hint && <p className="mt-0.5 text-xs text-ink-500">{hint}</p>}
       </div>
       {actions && (
         <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
@@ -310,7 +321,7 @@ export function Chip({
     danger:  'bg-red-50 text-red-700 border-red-200',
   };
   return (
-    <span className={cn('inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded-full border font-medium', tones[tone], className)}>
+    <span className={cn('inline-flex items-center gap-1 rounded-full border border-white/70 px-2.5 py-1 text-[11px] font-medium', tones[tone], className)}>
       {children}
     </span>
   );

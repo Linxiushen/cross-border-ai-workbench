@@ -6,6 +6,8 @@ import { UTMTracker } from '@/components/utm-tracker';
 import { FlagsProvider } from '@/lib/flags';
 import { ToastProvider } from '@/components/ui/toast';
 import { ConfirmProvider } from '@/components/ui/confirm-dialog';
+import { AppearanceProvider } from '@/components/appearance-provider';
+import { THEME_INITIALIZATION_SCRIPT } from '@/lib/themes';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
 
@@ -32,20 +34,25 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="zh-CN">
+    <html lang="zh-CN" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INITIALIZATION_SCRIPT }} />
+      </head>
       <body className="min-h-screen antialiased bg-cream-100 text-ink-900">
-        <ThemeProvider>
-          <IntlProvider>
-            <FlagsProvider>
-              <ToastProvider>
-                <ConfirmProvider>
-                  <UTMTracker />
-                  {children}
-                </ConfirmProvider>
-              </ToastProvider>
-            </FlagsProvider>
-          </IntlProvider>
-        </ThemeProvider>
+        <AppearanceProvider>
+          <ThemeProvider>
+            <IntlProvider>
+              <FlagsProvider>
+                <ToastProvider>
+                  <ConfirmProvider>
+                    <UTMTracker />
+                    {children}
+                  </ConfirmProvider>
+                </ToastProvider>
+              </FlagsProvider>
+            </IntlProvider>
+          </ThemeProvider>
+        </AppearanceProvider>
       </body>
     </html>
   );

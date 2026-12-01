@@ -442,7 +442,7 @@ export function createShapeLayer(shape: 'rect' | 'ellipse' | 'line', bounds = { 
     parentId: null,
     createdAt: Date.now(),
     shape,
-    fill: '#CC785C',
+    fill: '#0F8F6F',
     stroke: null,
     strokeWidth: 0,
   };

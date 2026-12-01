@@ -1,4 +1,4 @@
-declare const chrome: any;
+export {};
 
 const $ = (id: string) => document.getElementById(id)!;
 const status = $('status') as HTMLElement;

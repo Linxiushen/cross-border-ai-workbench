@@ -36,14 +36,14 @@ export function EngineNode({ data, selected }: NodeProps) {
   const ring = st ? st.ring
     : errCount > 0 ? '#dc2626'
     : warnCount > 0 ? '#d97706'
-    : selected ? '#CC785C' : 'transparent';
+    : selected ? '#0F8F6F' : 'transparent';
   const cat = PALETTE_CATEGORIES[paletteCategoryOf(d.def.type)];
 
   return (
     <div
-      className="rounded-lg border-2 bg-white px-3 py-2 min-w-[170px] max-w-[220px] shadow-soft"
+      className={`material-card min-w-[190px] max-w-[240px] rounded-[20px] border px-4 py-3 ${cat.key === 'agentic' || cat.key === 'llm' ? 'tone-lavender' : cat.key === 'control' ? 'tone-butter' : cat.key === 'data' ? 'tone-mint' : 'tone-peach'}`}
       style={{
-        borderColor: color,
+        borderColor: selected ? color : 'rgba(255,255,255,.85)',
         boxShadow: ring !== 'transparent' ? `0 0 0 3px ${ring}33, 0 1px 2px rgba(60,50,40,.06)` : undefined,
       }}
     >
@@ -72,7 +72,7 @@ export function EngineNode({ data, selected }: NodeProps) {
         )}
       </div>
 
-      <div className="text-sm font-medium text-ink-900 leading-tight mt-0.5 truncate">
+      <div className="mt-2 truncate text-sm font-semibold leading-tight text-ink-900">
         {d.def.label || paletteLabelOf(d.def.type)}
       </div>
 
@@ -96,14 +96,15 @@ export function StickyNode({ data, selected }: NodeProps) {
   const text = d.def.stickyText ?? d.def.label ?? '在这里写注释…';
   return (
     <div
-      className="rounded-md px-2.5 py-2 min-w-[160px] max-w-[260px] border border-amber-300"
+      className="min-w-[180px] max-w-[260px] rounded-[20px] border border-white/70 px-4 py-3"
       style={{
-        background: d.def.colorOverride || '#fef9c3',
-        boxShadow: selected ? '0 0 0 3px rgba(204,120,92,.25)' : '0 1px 2px rgba(60,50,40,.06)',
+        background: d.def.colorOverride || '#f5edc8',
+        color: '#3c332b',
+        boxShadow: selected ? '0 0 0 3px rgba(15,143,111,.22)' : '0 1px 2px rgba(16,24,40,.06)',
       }}
     >
-      <div className="text-[9px] uppercase tracking-wider font-mono text-amber-700 mb-0.5">便签</div>
-      <div className="text-[12px] text-ink-700 whitespace-pre-wrap leading-snug">{text}</div>
+      <div className="text-[9px] uppercase tracking-wider font-mono text-[#835d24] mb-0.5">便签</div>
+      <div className="text-[12px] whitespace-pre-wrap leading-snug">{text}</div>
     </div>
   );
 }

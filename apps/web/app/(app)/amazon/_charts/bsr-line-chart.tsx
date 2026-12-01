@@ -29,7 +29,7 @@ export function BsrLineChart({ data }: { data: BsrLineDatum[] }) {
         <XAxis dataKey="day" tick={{ fontSize: 10 }} />
         <YAxis reversed tick={{ fontSize: 10 }} />
         <Tooltip formatter={(v: any) => (typeof v === 'number' ? `#${v.toLocaleString()}` : v)} />
-        <Line type="monotone" dataKey="rank" stroke="#CC785C" strokeWidth={1.5} dot={false} />
+        <Line type="monotone" dataKey="rank" stroke="#9383BC" strokeWidth={1.5} dot={false} />
       </LineChart>
     </ResponsiveContainer>
   );

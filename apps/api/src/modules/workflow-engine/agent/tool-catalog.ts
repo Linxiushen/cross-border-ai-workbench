@@ -36,6 +36,8 @@ const DANGEROUS_TOOLS = new Set<string>([
   'amazon_sync_orders',
   'amazon_sync_inventory',
   'amazon_pull_report',
+  'image_generate',
+  'ppc_autopilot_tick',
 ]);
 
 /** agent 自己不应该再递归调用的编排类节点(避免无限套娃 / 语义混乱) */
@@ -48,11 +50,22 @@ const NON_AGENT_TOOLS = new Set<string>([
   'loop_until',
   'branch',
   'switch',
+  'call_workflow',
+  'try_catch',
+  'throw',
+  'wait_event',
 ]);
+
+// A newly registered action may mutate data, incur charges, or start a child run.
+// The implicit catalog contains reviewed read and data-processing actions only.
+const DEFAULT_TOOLS = [
+  'knowledge_search', 'transform', 'filter', 'map_expr', 'aggregate', 'template',
+  'llm_classify', 'llm_extract', 'llm_score', 'llm_generate', 'critic', 'summarize',
+];
 
 /**
  * 解析白名单 → ToolSpec[]。
- *   - allowed 为空 / 未给 → 默认给一组"安全只读"工具
+ *   - 未配置时使用默认集；显式空列表表示禁止调用工具
  *   - 过滤掉未注册、危险(除非 allowDangerous)、不可 agent 化的工具
  */
 export function buildCatalog(
@@ -60,19 +73,10 @@ export function buildCatalog(
   allowed?: string[],
   opts: { allowDangerous?: boolean } = {},
 ): ToolSpec[] {
-  let names: string[];
-  if (Array.isArray(allowed) && allowed.length > 0) {
-    names = allowed.map(String);
-  } else {
-    // 默认安全集:检索 / 分类 / 抽取 / 打分 / 摘要 / 生成 / 数据整形
-    names = source
-      .list()
-      .map((a) => a.type)
-      .filter((t) => !DANGEROUS_TOOLS.has(t) && !NON_AGENT_TOOLS.has(t));
-  }
+  const names = allowed ?? DEFAULT_TOOLS;
 
   const specs: ToolSpec[] = [];
-  for (const name of names) {
+  for (const name of new Set(names)) {
     if (NON_AGENT_TOOLS.has(name)) continue;
     if (!opts.allowDangerous && DANGEROUS_TOOLS.has(name)) continue;
     const action = source.get(name);

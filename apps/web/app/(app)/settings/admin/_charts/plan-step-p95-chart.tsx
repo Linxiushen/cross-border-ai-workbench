@@ -31,14 +31,14 @@ export function PlanStepP95TrendChart({ series }: { series: PlanStepSeriesPoint[
   return (
     <ResponsiveContainer width="100%" height={280}>
       <LineChart data={chartData}>
-        <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-        <XAxis dataKey="day" tick={{ fontSize: 11 }} />
+        <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--border))" />
+        <XAxis dataKey="day" tick={{ fontSize: 11, fill: 'rgb(var(--fg-muted))' }} />
         <YAxis
           tickFormatter={(v) => `${(v / 1000).toFixed(1)}s`}
-          tick={{ fontSize: 11 }}
-          label={{ value: 'P95 latency', angle: -90, position: 'insideLeft', style: { fontSize: 10 } }}
+          tick={{ fontSize: 11, fill: 'rgb(var(--fg-muted))' }}
+          label={{ value: 'P95 latency', angle: -90, position: 'insideLeft', style: { fontSize: 10, fill: 'rgb(var(--fg-muted))' } }}
         />
-        <Tooltip formatter={(v: any) => (typeof v === 'number' ? `${(v / 1000).toFixed(2)}s` : '-')} />
+        <Tooltip contentStyle={{ background: 'rgb(var(--bg-elev))', color: 'rgb(var(--fg))', border: '1px solid rgb(var(--border))' }} formatter={(v: any) => (typeof v === 'number' ? `${(v / 1000).toFixed(2)}s` : '-')} />
         <Legend wrapperStyle={{ fontSize: 11 }} />
         {tools.slice(0, 10).map((t, i) => (
           <Line

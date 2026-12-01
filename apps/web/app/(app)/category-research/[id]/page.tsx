@@ -229,7 +229,7 @@ function Inner() {
       <div className="flex items-start justify-between gap-4 mb-6">
         <div>
           <Link href="/category-research" className="text-xs text-ink-400 hover:text-claude-600">← 品类调研</Link>
-          <h1 className="font-serif text-3xl text-ink-900 mt-1">{project.name}<span className="text-claude-orange">.</span></h1>
+          <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 mt-1 font-semibold">{project.name}<span className="text-claude-orange">.</span></h1>
           <div className="flex flex-wrap items-center gap-2 mt-2 text-xs text-ink-500">
             <span className="px-2 py-0.5 rounded-full border border-cream-400 bg-white">{project.category}</span>
             <span className="px-2 py-0.5 rounded-full border border-cream-400 bg-white">{project.marketplace}</span>

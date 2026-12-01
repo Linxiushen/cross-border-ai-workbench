@@ -40,7 +40,8 @@ export class WebSearchTool implements MCPTool {
 
   constructor(private readonly moduleRef: ModuleRef) {}
 
-  async execute(input: any, _ctx: MCPToolContext): Promise<MCPToolResult> {
+  async execute(input: any, ctx: MCPToolContext): Promise<MCPToolResult> {
+    ctx.signal?.throwIfAborted();
     const svc = this.moduleRef.get(WebSearchService, { strict: false });
     const query = String(input?.query ?? '').trim();
     if (!query) {
@@ -50,7 +51,9 @@ export class WebSearchTool implements MCPTool {
       count: typeof input?.count === 'number' ? input.count : undefined,
       market: input?.market ? String(input.market) : undefined,
       freshness: input?.freshness,
+      signal: ctx.signal,
     });
+    ctx.signal?.throwIfAborted();
 
     const live = resp.provenance.source === 'real';
     return {

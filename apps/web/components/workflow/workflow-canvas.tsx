@@ -49,7 +49,7 @@ export interface ToolEntry {
 }
 
 const CATEGORY_META: Record<ToolCategory, { label: string; color: string; hint: string }> = {
-  ai:     { label: 'AI 智能',       color: '#CC785C', hint: '选品 / 出图 / Listing —— 内容生成主力军' },
+  ai:     { label: 'AI 智能',       color: '#0F8F6F', hint: '选品 / 出图 / Listing —— 内容生成主力军' },
   agent:  { label: '智能子助手',     color: '#7c3aed', hint: '研究 / 评审 / 撰稿 / 翻译 —— 带预设 prompt 的专家 agent' },
   memory: { label: '长期记忆',       color: '#0d9488', hint: 'KPI / 基线 / 日报 —— 跨次运行的工作记忆' },
 };
@@ -196,7 +196,7 @@ function ToolNode({ data, selected }: NodeProps) {
   const total = (FIELDS_BY_TOOL[d.tool] ?? []).length;
   return (
     <div
-      className={`rounded-lg border bg-white px-3 py-2 min-w-[152px] shadow-soft transition-colors ${
+      className={`material-card min-w-[180px] rounded-[20px] border px-4 py-3 transition-colors ${d.tool === 'spawn_subagent' ? 'tone-lavender' : d.tool === 'image_generate' ? 'tone-peach' : d.tool.startsWith('memory') ? 'tone-butter' : 'tone-mint'} ${
         selected ? 'border-claude-500 ring-2 ring-claude-200' : 'border-cream-400'
       }`}
     >
@@ -245,7 +245,7 @@ function CanvasInner({ initialNodes = [], initialEdges = [], onChange }: Props) 
   const [paletteQuery, setPaletteQuery] = useState('');
   const [collapsedCats, setCollapsedCats] = useState<Set<ToolCategory>>(new Set());
   // 无限画布:工具库改成可收起的浮层(默认开),收起后画布全幅无遮挡
-  const [paletteOpen, setPaletteOpen] = useState(true);
+  const [paletteOpen, setPaletteOpen] = useState(() => typeof window === 'undefined' || window.innerWidth >= 640);
 
   const filteredEntries = useMemo(() => {
     const q = paletteQuery.trim().toLowerCase();
@@ -341,7 +341,7 @@ function CanvasInner({ initialNodes = [], initialEdges = [], onChange }: Props) 
   }, [nodes, edges]);
 
   return (
-    <div className="relative h-full w-full overflow-hidden">
+    <div className="relative h-full min-h-0 w-full overflow-hidden">
       {/* 收起态:左上角唤出按钮 */}
       {!paletteOpen && (
         <button
@@ -354,7 +354,7 @@ function CanvasInner({ initialNodes = [], initialEdges = [], onChange }: Props) 
 
       {/* Tool palette —— 浮层(n8n / Dify 启发):搜索 + 分类组 + 描述, 可收起 */}
       {paletteOpen && (
-      <aside className="absolute top-3 left-3 z-20 w-60 max-h-[calc(100%-1.5rem)] bg-cream-50/95 backdrop-blur border border-cream-400 rounded-xl p-3 flex flex-col gap-3 overflow-y-auto shadow-lift">
+      <aside className="material-card absolute left-4 top-4 z-20 flex max-h-[calc(100%-2rem)] w-60 flex-col gap-3 overflow-y-auto rounded-[24px] p-4">
         <div className="flex items-baseline justify-between">
           <div className="text-[10px] uppercase tracking-eyebrow text-ink-500 font-medium">工具库</div>
           <div className="flex items-center gap-2">
@@ -369,7 +369,8 @@ function CanvasInner({ initialNodes = [], initialEdges = [], onChange }: Props) 
             value={paletteQuery}
             onChange={(e) => setPaletteQuery(e.target.value)}
             placeholder="搜索节点..."
-            className="w-full pl-7 pr-2 py-1.5 text-xs bg-white border border-cream-300 rounded-md
+            aria-label="搜索工作流工具"
+            className="material-inset h-10 w-full pl-7 pr-3 text-xs border border-transparent rounded-full
                        focus:outline-none focus:border-claude-500 focus:shadow-ringClaude transition-all"
           />
           <svg
@@ -412,10 +413,10 @@ function CanvasInner({ initialNodes = [], initialEdges = [], onChange }: Props) 
                       key={e.id}
                       onClick={() => addTool(e)}
                       title={e.hint}
-                      className="group/item w-full text-left px-2.5 py-2 bg-white border border-cream-300 rounded-md
+                      className={`group/item w-full text-left px-3 py-3 border border-white/70 rounded-2xl ${e.category === 'agent' ? 'tone-lavender' : e.category === 'memory' ? 'tone-butter' : 'tone-mint'}
                                  transition-all duration-150
                                  hover:border-claude-300 hover:bg-cream-50 hover:-translate-y-[1px] hover:shadow-soft
-                                 focus-visible:outline-none focus-visible:shadow-ringClaude"
+                                 focus-visible:outline-none focus-visible:shadow-ringClaude`}
                     >
                       <div className="flex items-center gap-1.5">
                         <span
@@ -438,7 +439,7 @@ function CanvasInner({ initialNodes = [], initialEdges = [], onChange }: Props) 
       )}
 
       {/* Canvas —— 全幅铺满, 工具库/参数浮在其上 */}
-      <div className="absolute inset-0 bg-cream-50">
+      <div className="absolute inset-0">
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -449,12 +450,13 @@ function CanvasInner({ initialNodes = [], initialEdges = [], onChange }: Props) 
           onNodeClick={(_, n) => setSelected(n.id)}
           onPaneClick={() => setSelected(null)}
           fitView
+          fitViewOptions={{ maxZoom: 1, padding: { left: paletteOpen ? '280px' : '32px', right: '32px', top: '64px', bottom: '64px' } }}
           proOptions={{ hideAttribution: true }}
           deleteKeyCode={['Backspace', 'Delete']}
         >
-          <Background gap={20} color="#E5E0D5" />
-          <Controls showInteractive={false} />
-          <MiniMap pannable zoomable maskColor="rgba(229,224,213,0.7)" nodeColor="#CC785C" />
+          <Background gap={24} size={1.3} color="var(--canvas-grid)" />
+          <Controls showInteractive={false} fitViewOptions={{ maxZoom: 1, padding: { left: paletteOpen ? '280px' : '32px', right: '32px', top: '64px', bottom: '64px' } }} className="!overflow-hidden !rounded-2xl !border !border-white !shadow-card" />
+          <MiniMap pannable zoomable maskColor="var(--canvas-mask)" nodeColor="var(--chart-1)" className="!rounded-2xl !border !border-white !shadow-card max-sm:!hidden" />
         </ReactFlow>
         {/* 状态/校验条 —— 顶部居中, 避开左右浮层 */}
         <div className="absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-2 text-[11px] pointer-events-none">
@@ -469,7 +471,7 @@ function CanvasInner({ initialNodes = [], initialEdges = [], onChange }: Props) 
 
       {/* Inspector —— 浮层, 选中节点时出现 */}
       {selectedNode && (
-      <aside className="absolute top-3 right-3 z-20 w-72 max-h-[calc(100%-1.5rem)] bg-cream-50/95 backdrop-blur border border-cream-400 rounded-xl p-3 overflow-y-auto shadow-lift">
+      <aside className="material-card absolute right-4 top-4 z-20 max-h-[calc(100%-2rem)] w-72 overflow-y-auto rounded-[24px] p-4">
         <div className="flex items-center justify-between mb-2">
           <div className="text-[10px] uppercase tracking-wider text-ink-400">参数</div>
           <button onClick={() => setSelected(null)} aria-label="关闭参数面板" className="text-ink-400 hover:text-ink-700 text-sm leading-none">✕</button>
@@ -513,7 +515,7 @@ function InputEditor({ node, onChange }: { node: Node<ToolNodeData>; onChange: (
     <>
       {fields.map(({ key, placeholder }) => {
         const val = (node.data.input as any)[key] ?? '';
-        const common = 'w-full px-2 py-1.5 text-xs bg-white border border-cream-300 rounded focus:outline-none focus:border-claude-500';
+        const common = 'material-inset w-full rounded-xl border border-transparent px-3 py-2 text-xs outline-none focus:border-claude-500';
         return (
           <div key={key}>
             <label className="block text-[11px] text-ink-500 mb-1">{key}</label>

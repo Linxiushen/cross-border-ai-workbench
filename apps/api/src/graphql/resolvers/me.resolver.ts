@@ -89,7 +89,7 @@ export class MeResolver {
     @Args('category', { nullable: true }) category?: string,
   ): Promise<MemoryItemGql[]> {
     const rows = await this.prisma.userMemory.findMany({
-      where: { tenantId: ctx.tenantId, ...(category ? { category: category as any } : {}) },
+      where: { tenantId: ctx.tenantId, userId: ctx.userId, ...(category ? { category: category as any } : {}) },
       orderBy: { updatedAt: 'desc' },
       take: 50,
     });

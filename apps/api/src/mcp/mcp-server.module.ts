@@ -4,6 +4,7 @@ import { McpServerService } from './mcp-server.service';
 import { McpPatGuard } from './mcp-pat.guard';
 import { ApiTokenModule } from '../modules/api-token/api-token.module';
 import { AgentObservabilityModule } from '../modules/agent-observability/agent-observability.module';
+import { AgentRunLeaseModule } from '../modules/agent/runtime/agent-run-lease.module';
 
 /**
  * McpServerModule — exposes Neptune as a standards-compliant MCP server.
@@ -25,7 +26,7 @@ import { AgentObservabilityModule } from '../modules/agent-observability/agent-o
  * to import it explicitly.
  */
 @Module({
-  imports: [ApiTokenModule, AgentObservabilityModule],
+  imports: [ApiTokenModule, AgentObservabilityModule, AgentRunLeaseModule],
   controllers: [McpServerController],
   providers: [McpServerService, McpPatGuard],
   exports: [McpServerService],

@@ -86,12 +86,14 @@ const ECOMMERCE_INTENT_RE = new RegExp(
 const TOP_K = 6;                  // 用户消息相关的 top 工具数（+ ALWAYS_INCLUDE）
 const SIMILARITY_FLOOR = 0.15;    // 极低相关性强行排除（哪怕进了 top-K）
 const TOOL_EMBED_CACHE_MS = 5 * 60_000;
+const MAX_CACHED_TOOL_VECTORS = 2048;
 // 硬上限：发给 LLM 的工具数在**任何路径**(含 cold-start/control/disabled/embed失败 等"返回全部"的回退)
 // 都不得超过此值。否则工具总数逼近 Qwen 网关的 tool 数组上限(~100)会让整段对话直接空白。
 const MAX_TOOLS_TO_LLM = 64;
 
 interface ToolEmbedCacheRow {
   toolName: string;
+  text: string;
   vector: number[];
   cachedAt: number;
 }
@@ -123,6 +125,7 @@ interface ToolEmbedCacheRow {
 export class ToolPrunerService implements OnModuleInit {
   private readonly logger = new Logger(ToolPrunerService.name);
   private toolVectors = new Map<string, ToolEmbedCacheRow>();
+  private refreshingTools = new Map<string, Promise<void>>();
   private enabled = process.env.AGENT_TOOL_PRUNE !== 'false';
   private stats = {
     calls: 0,
@@ -219,9 +222,7 @@ export class ToolPrunerService implements OnModuleInit {
     const tools = this.registry.list();
     for (const t of tools) {
       try {
-        const text = `${t.name}: ${t.description.slice(0, 400)}`;
-        const v = await this.embedding.embed(text);
-        this.toolVectors.set(t.name, { toolName: t.name, vector: v, cachedAt: Date.now() });
+        await this.refreshOne(t);
       } catch (e: any) {
         this.logger.warn(`embed warm failed for ${t.name}: ${e.message}`);
       }
@@ -307,23 +308,22 @@ export class ToolPrunerService implements OnModuleInit {
     } else {
       this.abCounts.no_flag++;
     }
+    // Query and cold tool vectors are independent. Await both before ranking so
+    // new tools retain their first-turn eligibility without adding serial waits.
+    const staleTools = allTools.filter((t) => {
+      const c = this.toolVectors.get(this.toolText(t));
+      return !c || Date.now() - c.cachedAt >= TOOL_EMBED_CACHE_MS;
+    });
     let queryVec: number[];
     try {
-      queryVec = await this.embedding.embed(userText.slice(0, 2000));
+      [queryVec] = await Promise.all([
+        this.embedding.embed(userText.slice(0, 2000)),
+        Promise.all(staleTools.map((t) => this.refreshOne(t).catch(() => {}))),
+      ]);
     } catch (e: any) {
       this.logger.warn(`embed query failed, falling back to all: ${e.message}`);
       this.stats.fallbacks++;
       return allTools;
-    }
-
-    // 先 await 补齐未缓存/过期的工具向量 —— 否则**新加的工具**(冷向量)会被打成 -1 而在
-    // "本次"请求里被剪掉(用户会看到"我没有这个工具")。补齐后本次即可按真实相关性参与。
-    const staleTools = allTools.filter((t) => {
-      const c = this.toolVectors.get(t.name);
-      return !c || Date.now() - c.cachedAt >= TOOL_EMBED_CACHE_MS;
-    });
-    if (staleTools.length) {
-      await Promise.all(staleTools.map((t) => this.refreshOne(t).catch(() => {})));
     }
 
     // 用户在消息里**点名**的工具(如 "用 fba_profit_calculator …")强制纳入，不受相关性影响。
@@ -342,8 +342,8 @@ export class ToolPrunerService implements OnModuleInit {
     if (ecommerceIntent) for (const n of ECOMMERCE_TOOLS) activeAlways.add(n);
 
     const scored = allTools.map((t) => {
-      const cached = this.toolVectors.get(t.name);
-      const vec = cached ? cached.vector : null;
+      const cached = this.toolVectors.get(this.toolText(t));
+      const vec = cached?.vector ?? null;
       const score = vec ? this.embedding!.cosineSimilarity(queryVec, vec) : -1;
       return { tool: t, score };
     });
@@ -420,11 +420,24 @@ export class ToolPrunerService implements OnModuleInit {
     return result;
   }
 
-  private async refreshOne(def: MCPToolDefinition) {
-    if (!this.embedding) return;
-    const text = `${def.name}: ${def.description.slice(0, 400)}`;
-    const v = await this.embedding.embed(text);
-    this.toolVectors.set(def.name, { toolName: def.name, vector: v, cachedAt: Date.now() });
+  private toolText(def: MCPToolDefinition): string {
+    return `${def.name}: ${def.description.slice(0, 400)}`;
+  }
+
+  private refreshOne(def: MCPToolDefinition): Promise<void> {
+    if (!this.embedding) return Promise.resolve();
+    const text = this.toolText(def);
+    // Coalesce by content, never name alone: different tenants may expose the
+    // same tool name with different definitions. Do not cache failed refreshes.
+    const pending = this.refreshingTools.get(text);
+    if (pending) return pending;
+    const refresh = this.embedding.embed(text).then((vector) => {
+      this.toolVectors.delete(text);
+      this.toolVectors.set(text, { toolName: def.name, text, vector, cachedAt: Date.now() });
+      while (this.toolVectors.size > MAX_CACHED_TOOL_VECTORS) this.toolVectors.delete(this.toolVectors.keys().next().value!);
+    }).finally(() => { this.refreshingTools.delete(text); });
+    this.refreshingTools.set(text, refresh);
+    return refresh;
   }
 
   getStats() {

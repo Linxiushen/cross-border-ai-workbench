@@ -7,6 +7,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { Sparkles } from 'lucide-react';
 import { CHANGELOG, CHANGELOG_KIND_CHIP, CHANGELOG_KIND_LABEL } from '@/lib/changelog';
 import { ResponsiveModal, ModalBody } from '@/components/ui/responsive-modal';
 
@@ -39,12 +40,12 @@ export function WhatsNew() {
   };
 
   return (
-    <div className="px-3 pb-2 shrink-0">
+    <div className="shrink-0 pt-2">
       <button
         onClick={openPanel}
-        className="relative w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-ink-600 hover:bg-cream-300/50 hover:text-ink-900 transition-colors"
+        className="relative flex h-9 w-full items-center gap-2 rounded-md px-2.5 text-sm text-ink-600 hover:bg-cream-200 hover:text-ink-900"
       >
-        <span aria-hidden>✨</span>
+        <Sparkles size={15} className="text-ink-400" aria-hidden="true" />
         <span>新功能</span>
         {unseen && (
           <span className="ml-auto inline-flex items-center gap-1.5">
@@ -54,7 +55,7 @@ export function WhatsNew() {
         )}
       </button>
 
-      <ResponsiveModal open={open} onClose={() => setOpen(false)} title="✨ 新功能" maxWidthClass="max-w-lg">
+      <ResponsiveModal open={open} onClose={() => setOpen(false)} title="新功能" maxWidthClass="max-w-lg">
         <ModalBody className="space-y-5 max-h-[70vh] overflow-y-auto">
           {recent.map((e) => (
             <div key={e.version}>

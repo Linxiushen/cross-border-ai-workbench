@@ -251,7 +251,7 @@ function SubscriptionPageInner() {
   }, [plans]);
 
   return (
-    <main className="min-h-screen bg-cream-50">
+    <main className="min-h-full bg-cream-50">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 lg:py-10">
         <HeaderBlock />
 
@@ -326,7 +326,7 @@ function HeaderBlock() {
         <span>›</span>
         <span className="text-ink-600">订阅管理</span>
       </div>
-      <h1 className="font-serif text-3xl text-ink-900 mt-2">订阅管理</h1>
+      <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 mt-2 font-semibold">订阅管理</h1>
       <p className="text-ink-500 mt-1 text-sm">查看当前套餐、升降级、管理支付方式与账单</p>
     </header>
   );

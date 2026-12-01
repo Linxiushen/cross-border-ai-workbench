@@ -1,0 +1,7 @@
+{
+  "extends": "../apps/api/tsconfig.build.json",
+  "compilerOptions": {
+    "outDir": "../apps/api/build/infrastructure-smoke",
+    "tsBuildInfoFile": "../apps/api/build/infrastructure-smoke.tsbuildinfo"
+  }
+}

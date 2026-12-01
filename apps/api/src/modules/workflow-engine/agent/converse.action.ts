@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { ActionContext, ActionResult, WorkflowAction } from '../types';
 import { StructuredOutputService } from '../../structured/structured-output.service';
+import { workflowModelContext } from '../model-context';
 
 /**
  * agent_converse —— 单轮对话节点。
@@ -45,8 +46,7 @@ export class AgentConverseAction implements WorkflowAction {
       schema,
       maxRetries: 1,
       reasonTag: 'wf_agent_converse',
-      tenantId: ctx.tenantId,
-      userId: ctx.userId,
+      ...workflowModelContext(params, ctx),
     });
     if (!r.ok) throw new Error(`agent_converse 失败: ${r.error}`);
     return { outputs: { reply: r.data.reply, text: r.data.reply }, summary: `回复 ${r.data.reply.length} 字` };

@@ -21,12 +21,19 @@ COPY packages/shared ./packages/shared
 
 RUN pnpm --filter @linkfox/api exec prisma generate
 RUN pnpm --filter @linkfox/api build
+RUN test -f apps/api/dist/main.js
 
 # 剥离 devDependencies
 RUN pnpm --filter @linkfox/api --prod deploy /out
 # pnpm deploy 会从 store 重建 node_modules，丢掉 prisma generate 的产物 —— 在 /out 里重新生成
 RUN cp -r apps/api/prisma /out/prisma && \
     cd /out && /app/apps/api/node_modules/.bin/prisma generate --schema=prisma/schema.prisma
+
+# Explicit maintenance image: no migration is applied by the application container.
+# Invoke only after a backup and migration-history review.
+FROM builder AS maintenance
+WORKDIR /app/apps/api
+CMD ["node", "node_modules/prisma/build/index.js", "migrate", "status", "--schema", "prisma/schema.prisma"]
 
 # ───────────── runtime ─────────────
 FROM node:22-alpine AS runtime
@@ -42,10 +49,12 @@ COPY --from=builder --chown=neptune:nodejs /out/dist ./dist
 COPY --from=builder --chown=neptune:nodejs /out/node_modules ./node_modules
 COPY --from=builder --chown=neptune:nodejs /out/package.json ./
 COPY --from=builder --chown=neptune:nodejs /app/apps/api/prisma ./prisma
+COPY --from=builder --chown=neptune:nodejs /app/apps/api/scripts/start.mjs ./scripts/start.mjs
+COPY --chown=neptune:nodejs ops/http-healthcheck.mjs ./ops/http-healthcheck.mjs
 
 USER neptune
 EXPOSE 3001
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s \
-  CMD curl -f http://127.0.0.1:3001/api/v1/health/live || exit 1
+  CMD ["node", "ops/http-healthcheck.mjs", "ready"]
 
-CMD ["node", "dist/src/main.js"]
+CMD ["node", "scripts/start.mjs"]

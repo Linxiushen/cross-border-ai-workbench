@@ -39,6 +39,7 @@ export interface WebSearchResponse {
 }
 
 export interface WebSearchOptions {
+  signal?: AbortSignal;
   /** Max results to return (provider-clamped). */
   count?: number;
   /** Market / locale hint, e.g. 'en-US', 'zh-CN'. Passed through where the provider supports it. */

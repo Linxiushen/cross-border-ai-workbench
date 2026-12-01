@@ -1,9 +1,8 @@
 import { LoggerModule } from 'nestjs-pino';
 import { env } from './env';
+import { requestPathForLog } from './request-path';
 
-export function requestPathForLog(url: string | undefined): string {
-  return new URL(url ?? '/', 'http://localhost').pathname;
-}
+export { requestPathForLog } from './request-path';
 
 export const PinoLoggerModule = LoggerModule.forRootAsync({
   useFactory: () => {

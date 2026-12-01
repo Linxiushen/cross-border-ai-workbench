@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { AuthUser } from '../../common/current-user.decorator';
@@ -18,6 +18,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: any): Promise<AuthUser> {
+    if (
+      !payload || typeof payload !== 'object' ||
+      (payload.type !== undefined && payload.type !== 'access') ||
+      ![payload.sub, payload.tenant_id, payload.email].every((value) => typeof value === 'string' && value.trim().length > 0)
+    ) {
+      throw new UnauthorizedException('Invalid access token');
+    }
     return {
       userId: payload.sub,
       tenantId: payload.tenant_id,

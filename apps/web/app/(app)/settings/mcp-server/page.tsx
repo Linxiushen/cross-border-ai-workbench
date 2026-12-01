@@ -72,7 +72,7 @@ function Inner() {
         <div className="text-[10px] uppercase tracking-eyebrow text-claude-orange font-medium mb-1">
           MCP SERVER · SELF-HOST
         </div>
-        <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">
           把 Neptune 当 MCP 服务器接入
         </h1>
         <p className="text-sm text-ink-500 mt-2 max-w-2xl">

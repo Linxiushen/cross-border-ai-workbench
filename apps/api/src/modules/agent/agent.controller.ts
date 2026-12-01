@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Post, Query, Res, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Optional, Param, ParseUUIDPipe, Post, Query, Res, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
@@ -15,6 +15,9 @@ import { AdminGuard } from '../admin/admin.guard';
 import { PrismaService } from '../../common/prisma.service';
 import { Idempotent } from '../../common/idempotency/idempotency.decorator';
 import { Quota } from '../../common/quota/quota.decorator';
+import { AgentCapabilitiesService } from '../agent-capabilities/agent-capabilities.service';
+import { resolveAgentSelection } from '../agent-capabilities/agent-profiles';
+import { ApprovalBatchDto, ApprovalNoteDto } from './dto/approval-decision.dto';
 
 @ApiTags('agent-admin')
 @ApiBearerAuth()
@@ -39,10 +42,12 @@ export class AgentAdminController {
   @Post('approvals/batch')
   batch(
     @CurrentUser() user: AuthUser,
-    @Body() body: { ids: string[]; status: 'approved' | 'rejected'; note?: string },
+    @Body() body: ApprovalBatchDto,
   ) {
     return this.approval.decideMany({
       ids: body.ids,
+      tenantId: user.tenantId,
+      allowTenantAdmin: true,
       status: body.status,
       decidedBy: user.userId,
       note: body.note,
@@ -158,7 +163,13 @@ export class AgentController {
     private readonly agent: AgentService,
     private readonly registry: MCPRegistry,
     private readonly approval: ApprovalService,
+    @Optional() private readonly capabilities?: AgentCapabilitiesService,
   ) {}
+
+  @Get('capabilities')
+  capabilitiesCatalog(@CurrentUser() user: AuthUser) {
+    return this.capabilities!.list(user.tenantId);
+  }
 
   @Get('tools')
   listTools() {
@@ -171,12 +182,12 @@ export class AgentController {
   }
 
   @Get('conversations/:id/messages')
-  listMessages(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.agent.listMessages(user.tenantId, id);
+  listMessages(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.agent.listMessages(user.tenantId, user.userId, id);
   }
 
   @Delete('conversations/:id')
-  deleteConversation(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+  deleteConversation(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.agent.deleteConversation(user.tenantId, user.userId, id);
   }
 
@@ -197,6 +208,15 @@ export class AgentController {
     @Body() dto: ConverseDto,
     @Res() res: Response,
   ) {
+    if (dto.modelId && !dto.connectionId) throw new BadRequestException('选择模型前请先选择模型连接');
+    if (dto.taskId && !dto.connectionId) throw new BadRequestException('执行项目任务前请先连接真实模型，演示模式不能交付任务');
+    if ((dto.profileId || dto.skillKeys?.length) && !dto.connectionId) throw new BadRequestException('使用 Agent 类型或技能前请先选择模型连接');
+    resolveAgentSelection(dto.profileId, dto.skillKeys);
+    if (res.destroyed || res.writableEnded) return;
+    const taskConversationId = dto.taskId ? await this.agent.taskConversationId(user.tenantId, user.userId, dto.taskId, dto.conversationId) : undefined;
+    if (res.destroyed || res.writableEnded) return;
+    const conversation = await this.agent.getOrCreateConversation(user.tenantId, user.userId, dto.conversationId ?? taskConversationId);
+    if (res.destroyed || res.writableEnded) return;
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
@@ -206,8 +226,6 @@ export class AgentController {
     // 一大坨再发出 → 前端看起来"一下子全出来"而不是逐字流式(mock 因为有人工
     // 延迟反而每块都单独 flush,所以之前看着是流式的)。
     res.socket?.setNoDelay(true);
-
-    const conversation = await this.agent.getOrCreateConversation(user.tenantId, user.userId, dto.conversationId);
 
     const send = (event: any) => {
       res.write(`data: ${JSON.stringify({ conversationId: conversation.id, ...event })}\n\n`);
@@ -221,13 +239,19 @@ export class AgentController {
       tenantId: user.tenantId,
       userId: user.userId,
       userText: dto.text,
+      taskId: dto.taskId,
       attachments: dto.attachments,
+      connectionId: dto.connectionId,
+      modelId: dto.modelId,
+      profileId: dto.profileId,
+      skillKeys: dto.skillKeys,
     });
 
     const sub = stream$.subscribe({
       next: send,
       error: (err) => {
-        send({ type: 'tool_error', error: err.message });
+        send({ type: 'tool_error', error: err?.message || '任务执行失败，请重试' });
+        send({ type: 'done' });
         clearInterval(keepAlive);
         res.end();
       },
@@ -248,45 +272,46 @@ export class AgentController {
   @Post('conversations/:id/fork')
   fork(
     @CurrentUser() user: AuthUser,
-    @Param('id') conversationId: string,
-    @Body() body: { atMessageId: string; title?: string },
+    @Param('id', ParseUUIDPipe) conversationId: string,
+    @Body('atMessageId', ParseUUIDPipe) atMessageId: string,
+    @Body('title') title?: string,
   ) {
     return this.agent.forkConversation({
       tenantId: user.tenantId,
       userId: user.userId,
       conversationId,
-      atMessageId: body.atMessageId,
-      title: body.title,
+      atMessageId,
+      title,
     });
   }
 
   @Get('conversations/:id/forks')
-  listForks(@CurrentUser() user: AuthUser, @Param('id') conversationId: string) {
-    return this.agent.listForks(user.tenantId, conversationId);
+  listForks(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) conversationId: string) {
+    return this.agent.listForks(user.tenantId, user.userId, conversationId);
   }
 
   // ─── HITL approval endpoints
 
   @Get('conversations/:id/approvals')
-  pendingApprovals(@Param('id') conversationId: string) {
-    return this.approval.listPendingForConversation(conversationId);
+  pendingApprovals(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) conversationId: string) {
+    return this.approval.listPendingForConversation(user.tenantId, user.userId, conversationId);
   }
 
   @Post('approvals/:approvalId/approve')
   approve(
     @CurrentUser() user: AuthUser,
-    @Param('approvalId') approvalId: string,
-    @Body() body: { note?: string } = {},
+    @Param('approvalId', ParseUUIDPipe) approvalId: string,
+    @Body() body: ApprovalNoteDto = {},
   ) {
-    return this.approval.decide({ approvalId, status: 'approved', decidedBy: user.userId, note: body.note });
+    return this.approval.decide({ approvalId, tenantId: user.tenantId, status: 'approved', decidedBy: user.userId, note: body.note });
   }
 
   @Post('approvals/:approvalId/reject')
   reject(
     @CurrentUser() user: AuthUser,
-    @Param('approvalId') approvalId: string,
-    @Body() body: { note?: string } = {},
+    @Param('approvalId', ParseUUIDPipe) approvalId: string,
+    @Body() body: ApprovalNoteDto = {},
   ) {
-    return this.approval.decide({ approvalId, status: 'rejected', decidedBy: user.userId, note: body.note });
+    return this.approval.decide({ approvalId, tenantId: user.tenantId, status: 'rejected', decidedBy: user.userId, note: body.note });
   }
 }

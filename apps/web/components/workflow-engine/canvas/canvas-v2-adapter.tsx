@@ -118,21 +118,20 @@ export function CanvasV2Adapter({
   onChangeRef.current = onChange;
   useEffect(() => {
     if (effectiveReadOnly || !onChangeRef.current) return;
+    // Hydration runs earlier in this effect flush. A render captured before that
+    // update must not write its stale (or previous workflow's) snapshot back out.
+    const current = useCanvasStore.getState();
+    if (storeNodes !== current.nodes || storeEdges !== current.edges || storeInputs !== current.inputs) return;
     const def = fromCanvasDef({
       nodes: storeNodes,
       edges: storeEdges,
       inputs: storeInputs,
     });
-    // 仅当与 hydrated 不同(避免初次 hydrate 立刻触发 onChange)
-    if (hydratedRef.current === definition) {
-      const a = JSON.stringify(def);
-      const b = JSON.stringify({
-        nodes: definition.nodes,
-        edges: definition.edges,
-        inputs: definition.inputs,
-      });
-      if (a === b) return;
-    }
+    const baseline = fromCanvasDef(toCanvasDef(definition));
+    if (JSON.stringify(def) === JSON.stringify(baseline)) return;
+    // The parent retains this reference. Recognizing our own update preserves
+    // local node positions and undo history instead of rehydrating on each edit.
+    hydratedRef.current = def;
     onChangeRef.current(def);
   }, [storeNodes, storeEdges, storeInputs, effectiveReadOnly, definition]);
 
@@ -146,7 +145,7 @@ export function CanvasV2Adapter({
   void issuesByNode;
 
   return (
-    <div className="h-full min-h-[420px]">
+    <div className="h-full min-h-0">
       <WorkflowCanvasV2
         catalog={catalog}
         validation={validation ?? null}

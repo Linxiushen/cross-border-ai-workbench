@@ -128,6 +128,7 @@ function CustomMcpInner() {
         <div className="relative w-full sm:w-80">
           <input
             type="search"
+            aria-label={t('searchPlaceholder')}
             placeholder={t('searchPlaceholder')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -225,7 +226,7 @@ function CustomToolCard({ tool, onOpen }: { tool: CustomTool; onOpen: () => void
       <div className="flex items-start justify-between mb-4">
         <div
           className="w-11 h-11 rounded-lg flex items-center justify-center font-serif text-base text-white shadow-soft"
-          style={{ backgroundColor: tool.enabled ? '#CC785C' : '#9CA3AF' }}
+          style={{ backgroundColor: tool.enabled ? '#0F8F6F' : '#9CA3AF' }}
           aria-hidden
         >
           {tool.name.slice(0, 2).toUpperCase()}

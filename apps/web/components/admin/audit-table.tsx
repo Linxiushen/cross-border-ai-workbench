@@ -192,7 +192,7 @@ function ActionTag({ action }: { action: string }) {
 function paletteForNamespace(ns: string): string {
   // stable pseudo-hash → small fixed palette
   const palette = [
-    '#CC785C', // claude-orange
+    '#9383BC', // claude-orange
     '#4D6BFE', // deepseek blue
     '#10A37F', // openai teal
     '#FF9900', // amazon orange

@@ -83,13 +83,13 @@ export function TestimonialsCarousel() {
 
   return (
     <section
-      className="max-w-3xl mx-auto px-6 py-24 text-center"
+      className="max-w-3xl mx-auto px-6 py-12 text-center"
       aria-roledescription="carousel"
       aria-label="客户评价"
     >
       {/* 悬停暂停只作用在文案内容上(给阅读留白),不覆盖整段留白与进度点 —— 避免光标随意停留就误暂停。 */}
       <div
-        className="min-h-[280px] flex flex-col items-center justify-center"
+        className="material-card min-h-[300px] flex flex-col items-center justify-center rounded-[28px] bg-white p-7 sm:p-10"
         onMouseEnter={() => setPaused(true)}
         onMouseLeave={() => setPaused(false)}
       >
@@ -100,7 +100,7 @@ export function TestimonialsCarousel() {
           ) : (
             <AbstractPortrait hue={t.hue} label={t.name} />
           )}
-          <blockquote className="font-serif text-2xl text-ink-800 leading-relaxed mt-6 max-w-2xl">
+          <blockquote className="text-xl font-medium text-ink-800 leading-relaxed mt-6 max-w-2xl">
             “{t.quote}”
           </blockquote>
           <div className="mt-6 text-sm text-ink-500">

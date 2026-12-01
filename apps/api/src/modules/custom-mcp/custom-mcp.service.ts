@@ -7,6 +7,11 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma.service';
 import type { CustomMcpTool } from '@prisma/client';
+import { createHash } from 'node:crypto';
+import { GatewayHttpService } from '../model-gateway/gateway-http.service';
+import { GatewaySecretsService } from '../model-gateway/gateway-secrets.service';
+import { assertPublicHttpUrl } from '../mcp-client/mcp-protocol';
+import { validateToolArguments } from '../mcp-client/tool-arguments';
 import {
   CreateCustomMcpToolDto,
   ListCallsQueryDto,
@@ -15,27 +20,18 @@ import {
 } from './dto/custom-mcp.dto';
 
 const INVOKE_TIMEOUT_MS = 30_000;
-const MAX_RESPONSE_CHARS = 16_000;
+const MAX_RESPONSE_BYTES = 64 * 1024;
+const CREDENTIAL_PREFIX = 'http:v1:';
 
-/**
- * CustomMcpService — 让租户把自己的 HTTP 端点注册成可被 Agent / 调试器调用的工具。
- *
- * 安全模型:
- *   1. 写入时把 URL 解析出 host，拒绝任何指向「内网/本机/链路本地」的地址；
- *      防止租户把 endpoint 设成 http://10.0.0.5/internal-admin 偷打内部服务（SSRF）。
- *   2. 调用时 30s 硬超时（AbortController），避免一个慢上游把队列耗尽。
- *   3. 每次调用写一条 CustomMcpToolCall，含 status、duration、err 摘要，方便租户自查。
- *   4. 所有查询严格按 tenantId 过滤；admin 视图本模块不暴露（运营回看走 ops-digest）。
- *
- * 故意省略:
- *   - 不解析也不校验响应 schema（outputSchema 留给以后做 contract test）。
- *   - 不做 retry —— 用户工具 retry 行为由租户在自己的服务里实现。
+/** Tenant HTTP tool adapter, distinct from the real MCP protocol client.
+ * Uses vetted/pinned DNS, no redirects, encrypted credentials and bounded cancellable IO.
+ * outputSchema is descriptive metadata; only inputSchema is enforced at execution.
  */
 @Injectable()
 export class CustomMcpService {
   private readonly logger = new Logger(CustomMcpService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly http: GatewayHttpService, private readonly secrets: GatewaySecretsService) {}
 
   // ─────────────────────────── List / Read ───────────────────────────
 
@@ -68,6 +64,7 @@ export class CustomMcpService {
   // ─────────────────────────── Create / Update / Delete ──────────────
 
   async create(tenantId: string, userId: string, dto: CreateCustomMcpToolDto) {
+    await this.requireManager(tenantId, userId);
     this.validateEndpoint(dto.endpoint);
     this.validateInputSchema(dto.inputSchema);
     if (dto.outputSchema) this.validateOutputSchema(dto.outputSchema);
@@ -87,7 +84,7 @@ export class CustomMcpService {
         description: dto.description,
         endpoint: dto.endpoint,
         method: dto.method ?? 'POST',
-        authHeader: dto.authHeader ?? null,
+        authHeader: this.encryptCredential(dto.authHeader),
         inputSchema: dto.inputSchema as any,
         outputSchema: (dto.outputSchema ?? null) as any,
         enabled: dto.enabled ?? true,
@@ -100,7 +97,8 @@ export class CustomMcpService {
     return toPublic(tool);
   }
 
-  async update(tenantId: string, id: string, dto: UpdateCustomMcpToolDto) {
+  async update(tenantId: string, id: string, userId: string, dto: UpdateCustomMcpToolDto) {
+    await this.requireManager(tenantId, userId);
     const tool = await this.prisma.customMcpTool.findUnique({ where: { id } });
     if (!tool || tool.tenantId !== tenantId) {
       throw new NotFoundException('tool not found');
@@ -115,7 +113,7 @@ export class CustomMcpService {
         description: dto.description ?? undefined,
         endpoint: dto.endpoint ?? undefined,
         method: dto.method ?? undefined,
-        authHeader: dto.authHeader === undefined ? undefined : dto.authHeader || null,
+        authHeader: dto.authHeader === undefined ? undefined : this.encryptCredential(dto.authHeader),
         inputSchema: dto.inputSchema ? (dto.inputSchema as any) : undefined,
         outputSchema: dto.outputSchema ? (dto.outputSchema as any) : undefined,
         enabled: dto.enabled ?? undefined,
@@ -124,7 +122,8 @@ export class CustomMcpService {
     return toPublic(updated);
   }
 
-  async remove(tenantId: string, id: string) {
+  async remove(tenantId: string, id: string, userId: string) {
+    await this.requireManager(tenantId, userId);
     const tool = await this.prisma.customMcpTool.findUnique({ where: { id } });
     if (!tool || tool.tenantId !== tenantId) {
       throw new NotFoundException('tool not found');
@@ -139,13 +138,14 @@ export class CustomMcpService {
   /**
    * Execute the user-registered HTTP endpoint and record a CustomMcpToolCall row.
    *
-   * Errors are NEVER swallowed — they're recorded AND rethrown so the caller
-   * (agent runtime / debugger UI) sees the failure inline.
+   * Failures are recorded and returned explicitly for the agent/debugger UI.
    */
   async invoke(
     tenantId: string,
     id: string,
     input: Record<string, unknown>,
+    signal?: AbortSignal,
+    expectedRevision?: string,
   ): Promise<{
     toolId: string;
     statusCode: number | null;
@@ -157,6 +157,9 @@ export class CustomMcpService {
     if (!tool || tool.tenantId !== tenantId) {
       throw new NotFoundException('tool not found');
     }
+    if (expectedRevision !== undefined && configurationRevision(tool) !== expectedRevision) {
+      throw new BadRequestException('HTTP tool configuration changed after task preparation or approval; start a new task');
+    }
     if (!tool.enabled) {
       throw new ForbiddenException('tool is disabled');
     }
@@ -164,8 +167,11 @@ export class CustomMcpService {
     // somehow (e.g. dataset edited via DB), and to keep the SSRF guard close
     // to the actual fetch.
     this.validateEndpoint(tool.endpoint);
+    validateToolArguments({ name: tool.name, inputSchema: tool.inputSchema as Record<string, unknown> }, input);
 
     const ctrl = new AbortController();
+    const abort = () => ctrl.abort(signal?.reason);
+    if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, { once: true });
     const timer = setTimeout(() => ctrl.abort(), INVOKE_TIMEOUT_MS);
     const startedAt = Date.now();
     let statusCode: number | null = null;
@@ -173,35 +179,35 @@ export class CustomMcpService {
     let errorMessage: string | undefined;
 
     try {
-      const url = buildUrl(tool.endpoint, tool.method, input);
+      if (!['GET', 'POST'].includes(tool.method)) throw new BadRequestException('Unsupported HTTP tool method');
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         'User-Agent': 'Neptune-CustomMCP/1.0',
         'X-Neptune-Tenant': tenantId,
       };
-      if (tool.authHeader) headers['Authorization'] = tool.authHeader;
+      if (tool.authHeader) headers['Authorization'] = this.decryptCredential(tool.authHeader);
 
-      const res = await fetch(url, {
+      const res = await this.http.request(tool.endpoint, {
         method: tool.method,
         headers,
         body: tool.method === 'POST' ? JSON.stringify(input ?? {}) : undefined,
         signal: ctrl.signal,
+        timeoutMs: INVOKE_TIMEOUT_MS,
+        ...(tool.method === 'GET' ? { query: buildQuery(input) } : {}),
       });
       statusCode = res.status;
-      const text = (await res.text()).slice(0, MAX_RESPONSE_CHARS);
+      const text = await boundedResponse(res);
       output = tryParseJson(text);
 
       if (!res.ok) {
         errorMessage = `upstream returned HTTP ${res.status}`;
       }
     } catch (err) {
-      const e = err as Error;
-      errorMessage =
-        e.name === 'AbortError'
-          ? `timeout after ${INVOKE_TIMEOUT_MS}ms`
-          : e.message || 'fetch failed';
+      errorMessage = signal?.aborted ? 'HTTP tool call cancelled' : ctrl.signal.aborted
+        ? `timeout after ${INVOKE_TIMEOUT_MS}ms` : 'HTTP tool request failed; verify configuration and response size';
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
     }
     const durationMs = Date.now() - startedAt;
 
@@ -256,53 +262,32 @@ export class CustomMcpService {
 
   // ─────────────────────────── Validators ────────────────────────────
 
-  /**
-   * Validate the endpoint URL is http(s):// AND points to a public host.
-   *
-   * Rejects:
-   *   - non-http(s) protocols (file://, ftp://, gopher://, javascript:)
-   *   - URLs whose hostname is a literal private/loopback/link-local IP
-   *   - "localhost" / "0.0.0.0" hostnames
-   *   - empty / malformed URLs
-   *
-   * Does NOT do DNS resolution — a malicious tenant could still register a
-   * DNS name that resolves to a private IP. A heavier-weight network policy
-   * (egress firewall / SOCKS proxy with allowlist) is the real defense; this
-   * is the cheap obvious layer that catches accidents.
-   */
+  /** Actual requests also resolve and pin DNS in GatewayHttpService. */
   private validateEndpoint(endpoint: string): void {
-    let url: URL;
-    try {
-      url = new URL(endpoint);
-    } catch {
-      throw new BadRequestException('endpoint must be a valid URL');
-    }
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-      throw new BadRequestException('endpoint must use http:// or https://');
-    }
-    const host = url.hostname.toLowerCase();
-    if (
-      host === 'localhost' ||
-      host === '0.0.0.0' ||
-      host === '::' ||
-      host === '::1' ||
-      host.endsWith('.localhost') ||
-      host.endsWith('.internal') ||
-      host.endsWith('.local')
-    ) {
-      throw new BadRequestException(`endpoint host "${host}" is not allowed`);
-    }
-    if (isPrivateIp(host)) {
-      throw new BadRequestException(`endpoint host "${host}" is in a private/loopback range`);
-    }
+    try { assertPublicHttpUrl(endpoint); }
+    catch { throw new BadRequestException('HTTP tool URL must be a public HTTP(S) address without embedded credentials/query; private origins need administrator approval'); }
+  }
+
+  private async requireManager(tenantId: string, userId: string) {
+    const membership = await this.prisma.membership.findUnique({ where: { tenantId_userId: { tenantId, userId } }, select: { role: true } });
+    if (!membership || !['owner', 'admin'].includes(membership.role)) throw new ForbiddenException('Only workspace administrators may configure HTTP tools');
+  }
+  private encryptCredential(raw?: string): string | null {
+    if (!raw?.trim()) return null;
+    if (!/^[\x20-\x7e]{1,2000}$/.test(raw)) throw new BadRequestException('Authorization must be single-line ASCII text');
+    return CREDENTIAL_PREFIX + this.secrets.encrypt(raw.trim());
+  }
+  private decryptCredential(stored: string): string {
+    if (!stored.startsWith(CREDENTIAL_PREFIX)) throw new BadRequestException('Legacy HTTP tool credential must be saved again by an administrator');
+    return this.secrets.decrypt(stored.slice(CREDENTIAL_PREFIX.length));
   }
 
   private validateInputSchema(schema: Record<string, unknown>): void {
-    if (!schema || typeof schema !== 'object') {
+    if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
       throw new BadRequestException('inputSchema must be a JSON object');
     }
     const t = (schema as any).type;
-    if (t !== undefined && t !== 'object') {
+    if (t !== 'object') {
       throw new BadRequestException('inputSchema.type must be "object"');
     }
     // Defensive size limit — JSONB column can hold lots, but huge schemas slow
@@ -314,7 +299,7 @@ export class CustomMcpService {
   }
 
   private validateOutputSchema(schema: Record<string, unknown>): void {
-    if (!schema || typeof schema !== 'object') {
+    if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
       throw new BadRequestException('outputSchema must be a JSON object');
     }
     const size = JSON.stringify(schema).length;
@@ -331,9 +316,11 @@ function toPublic(tool: CustomMcpTool) {
     id: tool.id,
     name: tool.name,
     description: tool.description,
-    endpoint: tool.endpoint,
+    endpoint: redactUrl(tool.endpoint),
     method: tool.method,
     hasAuthHeader: !!tool.authHeader,
+    credentialState: !tool.authHeader ? 'none' : tool.authHeader.startsWith(CREDENTIAL_PREFIX) ? 'encrypted' : 'requires_resave',
+    revision: configurationRevision(tool),
     inputSchema: tool.inputSchema,
     outputSchema: tool.outputSchema,
     enabled: tool.enabled,
@@ -342,22 +329,33 @@ function toPublic(tool: CustomMcpTool) {
     updatedAt: tool.updatedAt,
   };
 }
+function configurationRevision(tool: CustomMcpTool): string {
+  return createHash('sha256').update(JSON.stringify([tool.id, tool.tenantId, tool.endpoint, tool.method, tool.authHeader, tool.enabled, tool.inputSchema, tool.updatedAt?.toISOString()])).digest('hex');
+}
 
-/**
- * Build the request URL.
- *  - POST → use raw endpoint, body carries the JSON input.
- *  - GET  → flatten input as query-string (scalar values only; objects skipped
- *    to avoid the [object Object] pitfall).
- */
-function buildUrl(endpoint: string, method: string, input: Record<string, unknown>): string {
-  if (method !== 'GET') return endpoint;
-  const url = new URL(endpoint);
+/** GET arguments are encoded only after the base URL has passed security checks. */
+function buildQuery(input: Record<string, unknown>): Record<string, string> {
+  const query: Record<string, string> = Object.create(null);
   for (const [k, v] of Object.entries(input ?? {})) {
     if (v == null) continue;
-    if (typeof v === 'object') continue;
-    url.searchParams.set(k, String(v));
+    if (typeof v === 'object') throw new BadRequestException('GET HTTP tools only accept scalar query arguments');
+    query[k] = String(v);
   }
-  return url.toString();
+  return query;
+}
+
+async function boundedResponse(response: Response): Promise<string> {
+  if (!response.body) return '';
+  const reader = response.body.getReader(); const chunks: Buffer[] = []; let length = 0;
+  try {
+    if (Number(response.headers.get('content-length') || 0) > MAX_RESPONSE_BYTES) throw new Error('Response too large');
+    while (true) {
+      const chunk = await reader.read(); if (chunk.done) break;
+      length += chunk.value.byteLength; if (length > MAX_RESPONSE_BYTES) throw new Error('Response too large');
+      chunks.push(Buffer.from(chunk.value));
+    }
+    return Buffer.concat(chunks).toString('utf8');
+  } finally { try { await reader.cancel(); } catch { /* Already closed. */ } reader.releaseLock(); }
 }
 
 function tryParseJson(text: string): unknown {
@@ -370,34 +368,6 @@ function tryParseJson(text: string): unknown {
   }
 }
 
-/**
- * Check if `host` is a literal private / loopback / link-local IPv4/IPv6.
- * IPv6 support is best-effort; we recognize the obvious ranges and let DNS
- * names fall through to the public bucket.
- */
-function isPrivateIp(host: string): boolean {
-  // IPv4
-  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (v4) {
-    const [a, b] = [parseInt(v4[1], 10), parseInt(v4[2], 10)];
-    if (a === 10) return true; // 10.0.0.0/8
-    if (a === 127) return true; // 127.0.0.0/8 (loopback)
-    if (a === 169 && b === 254) return true; // 169.254.0.0/16 (link-local + AWS metadata)
-    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
-    if (a === 192 && b === 168) return true; // 192.168.0.0/16
-    if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT)
-    if (a === 0) return true; // 0.0.0.0/8
-    return false;
-  }
-  // IPv6 — coarse heuristics (loopback, link-local, ULA)
-  if (host.startsWith('[')) return isPrivateIp(host.slice(1, -1));
-  const lower = host.toLowerCase();
-  if (lower === '::1' || lower === '::') return true;
-  if (lower.startsWith('fe80:')) return true; // link-local
-  if (lower.startsWith('fc') || lower.startsWith('fd')) return true; // ULA fc00::/7
-  return false;
-}
-
 /** Redact userinfo and query for logging. */
 function redactUrl(raw: string): string {
   try {
@@ -405,6 +375,7 @@ function redactUrl(raw: string): string {
     u.username = '';
     u.password = '';
     u.search = '';
+    u.hash = '';
     return u.toString();
   } catch {
     return '(unparseable)';

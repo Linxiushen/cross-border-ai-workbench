@@ -28,7 +28,7 @@ function nodeColor(n: { id: string; data?: RFNodeData }, issueMap?: Props['issue
   if (st === 'succeeded') return '#059669';
   const def = n.data?.def;
   if (def) return def.colorOverride || paletteColorOf(def.type);
-  return '#94a3b8';
+  return 'rgb(var(--fg-muted))';
 }
 
 function NodeShape({ x, y, width, height, color }: MiniMapNodeProps) {
@@ -45,7 +45,7 @@ export function CanvasMinimap({ issueMap, runStatus, className }: Props) {
       pannable
       zoomable
       position="bottom-right"
-      maskColor="rgba(245, 242, 234, 0.55)"
+      maskColor="var(--canvas-mask)"
       className={'!bg-cream-50 !border !border-cream-400 !rounded-md ' + (className ?? '')}
       style={{ width: 200, height: 130 }}
     />

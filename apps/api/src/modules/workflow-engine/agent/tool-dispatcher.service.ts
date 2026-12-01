@@ -2,7 +2,6 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { ActionContext, WorkflowNodeType } from '../types';
 import { ActionRegistryService } from '../action-registry.service';
-import { resolveTemplate } from '../types';
 import { ActionLike, CatalogSource } from './tool-catalog';
 
 /**
@@ -15,8 +14,7 @@ import { ActionLike, CatalogSource } from './tool-catalog';
  *
  * 职责:
  *   - catalog 用:实现 CatalogSource(get/list),把 registry 的 action 暴露给 tool-catalog。
- *   - 执行用:dispatch(toolName, input, ctx) —— 先对 input 做模板插值(复用 resolveTemplate),
- *     再调对应 action.execute,返回 outputs。未注册 / 执行报错都抛出可读错误,由 agent 观察并自我修正。
+ *   - 执行用:dispatch(toolName, input, ctx) 直接传递模型提供的参数。工作流作者在节点上指定的模板已由 executor 解析。
  */
 @Injectable()
 export class ToolDispatcherService implements CatalogSource {
@@ -43,18 +41,19 @@ export class ToolDispatcherService implements CatalogSource {
   /**
    * 调用一个工具。
    * @param toolName 工具名(= WorkflowNodeType)
-   * @param input    工具输入(可含 {{...}} 模板,会按 ctx 上游解析)
+   * @param input    模型提供的工具输入
    * @param ctx      action 执行上下文
    */
   async dispatch(
     toolName: string,
     input: Record<string, any>,
     ctx: ActionContext,
-  ): Promise<{ outputs: Record<string, any>; summary?: string }> {
+  ): Promise<{ outputs: Record<string, any>; summary?: string; creditsCharged?: number }> {
+    ctx.signal?.throwIfAborted();
     const action = this.registry().get(toolName as WorkflowNodeType);
     if (!action) throw new Error(`未知工具 '${toolName}'`);
-    const resolved = resolveTemplate(input ?? {}, ctx);
-    const r = await action.execute(resolved, ctx);
-    return { outputs: r.outputs, summary: r.summary };
+    const r = await action.execute(input, { ...ctx, upstream: {}, runInputs: {}, node: undefined });
+    ctx.signal?.throwIfAborted();
+    return { outputs: r.outputs, summary: r.summary, creditsCharged: r.creditsCharged };
   }
 }

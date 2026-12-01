@@ -1,7 +1,23 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { PrismaService } from '../common/prisma.service';
-import { MCPTool, MCPToolResult } from './mcp.types';
+import { MCPTool, MCPToolResult, ProvenanceTag } from './mcp.types';
+
+interface CachedToolEnvelope {
+  _linkfoxToolCache: 1;
+  output: MCPToolResult['output'];
+  provenance: ProvenanceTag;
+  storedAt: string;
+}
+
+function readEnvelope(value: unknown): CachedToolEnvelope | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const envelope = value as CachedToolEnvelope;
+  if (envelope._linkfoxToolCache !== 1 || !envelope.output || typeof envelope.output !== 'object' ||
+    !envelope.provenance || !['real', 'cached_real'].includes(envelope.provenance.source) ||
+    typeof envelope.storedAt !== 'string' || !Number.isFinite(Date.parse(envelope.storedAt))) return undefined;
+  return envelope;
+}
 
 /**
  * ToolCacheService — wrap deterministic tools 的执行结果。
@@ -37,7 +53,8 @@ export class ToolCacheService {
     fn: () => Promise<MCPToolResult>,
   ): Promise<MCPToolResult & { _cacheHit?: boolean }> {
     const cacheCfg = tool.definition.cache;
-    if (!cacheCfg || !this.prisma) {
+    if (!cacheCfg || !this.prisma || tool.definition.requiresApproval ||
+      !Number.isFinite(cacheCfg.ttlSeconds) || cacheCfg.ttlSeconds <= 0) {
       return fn();
     }
 
@@ -56,7 +73,8 @@ export class ToolCacheService {
       } as any,
     }).catch(() => null);
 
-    if (cached && cached.expiresAt > now) {
+    const envelope = readEnvelope(cached?.output);
+    if (cached && cached.expiresAt > now && envelope) {
       this.stats.hits++;
       // fire-and-forget 更新 hit_count
       this.prisma.toolCache
@@ -66,20 +84,17 @@ export class ToolCacheService {
         })
         .catch(() => {});
       this.logger.debug(`cache hit tool=${tool.definition.name} input=${inputHash.slice(0, 8)}…`);
-      // 命中 = "缓存的真实数据"。由于只有 source:'real' 的结果才入缓存(见下方写入处),
-      // 这里直接用缓存行的 createdAt 合成 cached_real provenance —— 告诉 LLM 这是缓存(可能已老),
-      // 而不是刚抓的实时值。无需在表里存 provenance 列(那列本来就不存在,之前写它每次都报错)。
-      const cachedAt = (cached.createdAt as Date).toISOString();
+      // Preserve the original declaration. Cache row creation (or refresh)
+      // cannot establish when an upstream dataset was actually acquired.
       return {
-        output: cached.output as any,
+        output: envelope.output,
         artifacts: (cached.artifacts as any) ?? undefined,
         creditsCharged: 0, // 命中不收费 —— 给租户的省钱信号
         provenance: {
+          ...envelope.provenance,
           source: 'cached_real',
-          freshness: cachedAt,
-          confidence: 0.9,
-          note: `缓存命中,原始获取时间 ${cachedAt}`,
-        } as any,
+          note: [envelope.provenance.note, `工具结果缓存于 ${envelope.storedAt}`].filter(Boolean).join('; '),
+        },
         _cacheHit: true,
       };
     }
@@ -92,10 +107,15 @@ export class ToolCacheService {
     // 3) Save (don't await — 不阻塞返回；upsert 避免并发同输入双写)
     // 只缓存**真实**结果:synthetic / estimated / 不可用 的结果**不入缓存**,否则会把
     // "暂时不可用 / 估算值"当真值反复回放,违背数据诚实。命中时统一标 cached_real(见上方读取处)。
-    const prov = (result as MCPToolResult).provenance;
-    const cacheable = !prov || prov.source === 'real' || prov.source === 'cached_real';
+    const prov = result.provenance;
+    const cacheable = prov && (prov.source === 'real' || prov.source === 'cached_real') &&
+      result.output && !result.output.error && result.output.ok !== false && result.output.success !== false;
     if (cacheable) {
-      const expiresAt = new Date(now.getTime() + cacheCfg.ttlSeconds * 1000);
+      const storedAt = new Date();
+      const expiresAt = new Date(storedAt.getTime() + cacheCfg.ttlSeconds * 1000);
+      // Keep metadata outside the tool's own output, without a DB migration.
+      // Versioned keys never read legacy rows whose provenance was discarded.
+      const output: CachedToolEnvelope = { _linkfoxToolCache: 1, output: result.output, provenance: { ...prov }, storedAt: storedAt.toISOString() };
       this.prisma.toolCache
         .upsert({
           where: {
@@ -109,13 +129,13 @@ export class ToolCacheService {
             tenantId,
             toolName: tool.definition.name,
             inputHash,
-            output: result.output as any,
+            output: output as any,
             artifacts: (result.artifacts as any) ?? null,
             creditsSaved: result.creditsCharged ?? 0,
             expiresAt,
           },
           update: {
-            output: result.output as any,
+            output: output as any,
             artifacts: (result.artifacts as any) ?? null,
             creditsSaved: result.creditsCharged ?? 0,
             expiresAt,
@@ -186,7 +206,7 @@ export class ToolCacheService {
 
   private hashInput(input: any): string {
     const canonical = canonicalJSON(input);
-    return createHash('sha256').update(canonical).digest('hex');
+    return createHash('sha256').update('provenance-v1:' + canonical).digest('hex');
   }
 }
 

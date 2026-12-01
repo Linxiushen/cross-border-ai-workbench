@@ -2,8 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { getToken } from '@/lib/api';
+import { GatewaySelector, type GatewaySelection } from '@/components/agent/gateway-selector';
 import { toast } from '@/components/ui/toast';
+import { getToken, request } from '@/lib/api';
+import { mergeEvalRunSnapshot, mergeEvalRunUpdates, type EvalRunLike } from '@/lib/eval-run-state';
+import { createLatestRequestGuard, isAbortError } from '@/lib/latest-request';
+import { createPollLoop } from '@/lib/poll-loop';
 
 /**
  * /eval — Datasets 看板 (Promptfoo/Braintrust-grade polish)
@@ -47,10 +51,8 @@ type CaseResult = {
   durationMs: number;
 };
 
-type RunRecord = {
-  id: string;
+type RunRecord = EvalRunLike & {
   datasetId: string;
-  status: 'running' | 'done' | 'failed';
   totalCases: number;
   passed: number;
   failed: number;
@@ -69,20 +71,6 @@ type Report = {
   details: CaseResult[];
 };
 
-async function authedFetch(path: string, init: RequestInit = {}) {
-  const token = getToken();
-  const res = await fetch(`/api/v1${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(init.headers ?? {}),
-    },
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
-}
-
 export default function EvalPage() {
   const t = useTranslations('eval');
   const [datasets, setDatasets] = useState<Dataset[]>([]);
@@ -91,6 +79,9 @@ export default function EvalPage() {
   const [busyAll, setBusyAll] = useState(false);
   const [busyOne, setBusyOne] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [gatewaySelection, setGatewaySelection] = useState<GatewaySelection>({});
+  const loadGuardRef = useRef(createLatestRequestGuard());
+  const runControllersRef = useRef(new Set<AbortController>());
 
   // Drawer state — selected case for drill-down
   const [drawer, setDrawer] = useState<{ dsId: string; caseIndex: number } | null>(null);
@@ -99,47 +90,66 @@ export default function EvalPage() {
   const [compareDsId, setCompareDsId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    const guard = loadGuardRef.current;
+    const ticket = guard.begin();
     setLoading(true);
     try {
       const [ds, rs] = await Promise.all([
-        authedFetch('/eval/datasets') as Promise<Dataset[]>,
-        authedFetch('/eval/runs') as Promise<RunRecord[]>,
+        request<Dataset[]>('/eval/datasets', { signal: ticket.signal }),
+        request<RunRecord[]>('/eval/runs', { signal: ticket.signal }),
       ]);
+      if (!guard.isCurrent(ticket)) return;
       setDatasets(ds);
-      setRuns(rs);
-    } catch (e: any) {
-      toast.error(`${t('loadFailed')}: ${e?.message ?? 'unknown'}`);
+      setRuns((current) => mergeEvalRunSnapshot(current, rs));
+    } catch (error) {
+      if (guard.isCurrent(ticket) && !isAbortError(error)) {
+        toast.error(`${t('loadFailed')}: ${error instanceof Error ? error.message : 'unknown'}`);
+      }
     } finally {
-      setLoading(false);
+      const isCurrent = guard.isCurrent(ticket);
+      guard.finish(ticket);
+      if (isCurrent) setLoading(false);
     }
   }, [t]);
 
   useEffect(() => {
-    if (!getToken()) return;
-    load();
+    if (!getToken()) {
+      setLoading(false);
+      return;
+    }
+    void load();
+    return () => loadGuardRef.current.cancel();
   }, [load]);
 
-  // Live-poll any runs whose status is 'running' (fallback when no SSE).
+  useEffect(() => () => {
+    for (const controller of runControllersRef.current) controller.abort();
+    runControllersRef.current.clear();
+  }, []);
+
+  const runningRunKey = useMemo(
+    () => JSON.stringify(runs.filter((run) => run.status === 'running').map((run) => run.id).sort()),
+    [runs],
+  );
+
+  // Live-poll running IDs with a recursive loop so a slow tick cannot overlap the next one.
   useEffect(() => {
-    const inflight = runs.filter((r) => r.status === 'running');
-    if (inflight.length === 0) return;
-    const timer = setInterval(async () => {
-      try {
-        const updated = await Promise.all(
-          inflight.map((r) => authedFetch(`/eval/runs/${r.id}`) as Promise<RunRecord>),
-        );
-        setRuns((cur) =>
-          cur.map((r) => {
-            const u = updated.find((x) => x.id === r.id);
-            return u ? { ...r, ...u } : r;
-          }),
-        );
-      } catch {
-        /* swallow — next tick will retry */
-      }
-    }, 2000);
-    return () => clearInterval(timer);
-  }, [runs]);
+    const runningIds = JSON.parse(runningRunKey) as string[];
+    if (runningIds.length === 0) return;
+    const controller = new AbortController();
+    const loop = createPollLoop(async () => {
+      const settled = await Promise.allSettled(
+        runningIds.map((id) => request<RunRecord>(`/eval/runs/${id}`, { signal: controller.signal })),
+      );
+      if (controller.signal.aborted) return;
+      const updated = settled.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
+      if (updated.length > 0) setRuns((current) => mergeEvalRunUpdates(current, updated));
+    }, 2_000);
+    loop.start();
+    return () => {
+      loop.stop();
+      controller.abort();
+    };
+  }, [runningRunKey]);
 
   // 每个 dataset 的最近一次 run（按 startedAt 降序自动来自后端）
   const latestRunByDataset = useMemo(() => {
@@ -163,42 +173,72 @@ export default function EvalPage() {
 
   const runOne = useCallback(
     async (ds: Dataset) => {
+      const connectionId = gatewaySelection.connectionId?.trim();
+      if (!connectionId) {
+        toast.error('请先选择模型连接');
+        return;
+      }
+      const modelId = gatewaySelection.modelId?.trim();
+      const controller = new AbortController();
+      runControllersRef.current.add(controller);
       setBusyOne((b) => ({ ...b, [ds.id]: true }));
       try {
-        const rep = (await authedFetch('/eval/run', {
+        const rep = await request<Report>('/eval/run', {
           method: 'POST',
-          body: JSON.stringify({ datasetId: ds.id }),
-        })) as Report;
+          signal: controller.signal,
+          body: JSON.stringify({ datasetId: ds.id, connectionId, ...(modelId ? { modelId } : {}) }),
+        });
         toast.success(`${ds.name} · ${rep.passed}/${rep.totalCases} ${t('passed')}`);
         await load();
-      } catch (e: any) {
-        toast.error(`${ds.name} ${t('runFailed')}: ${e?.message ?? 'unknown'}`);
+      } catch (error) {
+        if (!isAbortError(error)) {
+          toast.error(`${ds.name} ${t('runFailed')}: ${error instanceof Error ? error.message : 'unknown'}`);
+        }
       } finally {
+        runControllersRef.current.delete(controller);
         setBusyOne((b) => ({ ...b, [ds.id]: false }));
       }
     },
-    [load, t],
+    [gatewaySelection.connectionId, gatewaySelection.modelId, load, t],
   );
 
   const runAll = useCallback(async () => {
     if (datasets.length === 0) return;
+    const connectionId = gatewaySelection.connectionId?.trim();
+    if (!connectionId) {
+      toast.error('请先选择模型连接');
+      return;
+    }
+    const modelId = gatewaySelection.modelId?.trim();
+    const controller = new AbortController();
+    runControllersRef.current.add(controller);
     setBusyAll(true);
     let okCount = 0;
-    for (const ds of datasets) {
-      try {
-        await authedFetch('/eval/run', {
-          method: 'POST',
-          body: JSON.stringify({ datasetId: ds.id }),
-        });
-        okCount++;
-      } catch {
-        /* 个别失败继续跑 */
+    try {
+      for (const ds of datasets) {
+        try {
+          await request<Report>('/eval/run', {
+            method: 'POST',
+            signal: controller.signal,
+            body: JSON.stringify({ datasetId: ds.id, connectionId, ...(modelId ? { modelId } : {}) }),
+          });
+          okCount++;
+        } catch (error) {
+          if (controller.signal.aborted || isAbortError(error)) break;
+          /* 个别失败继续跑 */
+        }
       }
+    } finally {
+      runControllersRef.current.delete(controller);
+      setBusyAll(false);
     }
-    setBusyAll(false);
+    if (controller.signal.aborted) return;
     toast.success(`${t('runAllDone')} · ${okCount}/${datasets.length}`);
     await load();
-  }, [datasets, load, t]);
+  }, [datasets, gatewaySelection.connectionId, gatewaySelection.modelId, load, t]);
+
+  const runningMutation = busyAll || Object.values(busyOne).some(Boolean);
+  const hasConnection = Boolean(gatewaySelection.connectionId?.trim());
 
   const totalCases = useMemo(
     () => datasets.reduce((s, d) => s + (d.cases?.length ?? 0), 0),
@@ -283,7 +323,7 @@ export default function EvalPage() {
           <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
             Eval
           </div>
-          <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">{t('title')}</h1>
+          <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">{t('title')}</h1>
           <p className="text-ink-500 mt-2 text-sm leading-relaxed">{t('subtitle')}</p>
           <div className="mt-3 flex flex-wrap items-center gap-3 text-[11px] text-ink-500">
             <Stat label={t('datasets')} value={datasets.length} />
@@ -306,12 +346,22 @@ export default function EvalPage() {
           <button
             type="button"
             onClick={runAll}
-            disabled={busyAll || datasets.length === 0}
+            disabled={runningMutation || !hasConnection || datasets.length === 0}
             className="px-4 py-2 bg-ink-900 hover:bg-ink-800 text-cream-50 text-xs rounded-lg font-medium disabled:opacity-50"
           >
             {busyAll ? t('runningAll') : t('runAll')} →
           </button>
         </div>
+      </div>
+
+      <div className="mb-6 border-y border-cream-300 py-3">
+        <GatewaySelector
+          value={gatewaySelection}
+          onChange={setGatewaySelection}
+          disabled={runningMutation}
+          requireConnection
+          modelOptional
+        />
       </div>
 
       {/* empty */}
@@ -369,7 +419,7 @@ export default function EvalPage() {
               <div className="flex items-start justify-between mb-4">
                 <div
                   className="w-11 h-11 rounded-lg flex items-center justify-center font-serif text-base text-white shadow-soft"
-                  style={{ backgroundColor: '#CC785C' }}
+                  style={{ backgroundColor: '#9383BC' }}
                   aria-hidden
                 >
                   {ds.name.slice(0, 2).toUpperCase()}
@@ -443,7 +493,7 @@ export default function EvalPage() {
                 <button
                   type="button"
                   onClick={() => runOne(ds)}
-                  disabled={!!busyOne[ds.id] || busyAll}
+                  disabled={runningMutation || !hasConnection}
                   className="inline-flex items-center px-3 py-1.5 bg-ink-900 hover:bg-ink-800 text-cream-50 text-xs rounded-lg font-medium disabled:opacity-50"
                 >
                   {busyOne[ds.id] ? t('running') : t('run')} →

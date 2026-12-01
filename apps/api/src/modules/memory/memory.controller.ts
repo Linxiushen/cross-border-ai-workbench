@@ -28,7 +28,7 @@ export class MemoryController {
   @Get()
   list(@CurrentUser() user: AuthUser, @Query('category') category?: string) {
     return this.prisma.userMemory.findMany({
-      where: { tenantId: user.tenantId, ...(category ? { category: category as any } : {}) },
+      where: { tenantId: user.tenantId, userId: user.userId, ...(category ? { category: category as any } : {}) },
       orderBy: { updatedAt: 'desc' },
       take: 100,
     });
@@ -51,7 +51,7 @@ export class MemoryController {
 
   @Delete(':id')
   async remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    await this.prisma.userMemory.deleteMany({ where: { id, tenantId: user.tenantId } });
+    await this.prisma.userMemory.deleteMany({ where: { id, tenantId: user.tenantId, userId: user.userId } });
     return { deleted: true };
   }
 

@@ -247,13 +247,13 @@ export function autoForeground(bg: ColorHex): ColorHex {
 export const BRAND_PALETTE = {
   cream:   { 50: '#FDFCF8', 100: '#FAF9F5', 200: '#F5F2EA', 300: '#EDE9DF', 400: '#E5E0D5', 500: '#D6CFBF' },
   ink:     { 100: '#E8E5E0', 200: '#D4CFC8', 300: '#A8A39C', 400: '#8A857F', 500: '#6B6862', 600: '#544F49', 700: '#3D3935', 800: '#2A2724', 900: '#1F1E1D' },
-  claude:  { 50: '#FDF6F2', 100: '#FBE7DC', 200: '#F5C7B0', 300: '#EEAB8C', 400: '#E08F6E', 500: '#CC785C', 600: '#B5532F', 700: '#9C4527' },
+  claude:  { 50: '#ECFDF7', 100: '#D1FAE8', 200: '#A7F3D4', 300: '#6EE7B7', 400: '#34D399', 500: '#0F8F6F', 600: '#0F6D5B', 700: '#0E5A4B' },
 };
 
 /** 笔刷常用色 8 swatch:黑白 + 6 brand-aligned */
 export const BRUSH_SWATCHES: ColorHex[] = [
   '#FFFFFF', '#1F1E1D',
-  '#CC785C', '#0d9488', '#2563eb', '#7c3aed', '#d97706', '#dc2626',
+  '#0F8F6F', '#0d9488', '#2563eb', '#7c3aed', '#d97706', '#dc2626',
 ];
 
 /** 解析 "rgba(r,g,b,a)" / "rgb(r,g,b)" 文本到 RGBA(配 Tailwind 变量等) */

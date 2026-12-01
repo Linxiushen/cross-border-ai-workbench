@@ -17,7 +17,7 @@ export default function ShortcutsHelpPage() {
         <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
           Help
         </div>
-        <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">{t('shortcutsTitle')}</h1>
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">{t('shortcutsTitle')}</h1>
         <p className="text-ink-500 mt-2 text-sm leading-relaxed">{t('pageSubtitle')}</p>
       </div>
 

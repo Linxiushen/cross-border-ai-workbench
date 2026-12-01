@@ -1,4 +1,4 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, Optional } from '@nestjs/common';
 import { MCPTool, MCPToolContext, MCPToolDefinition, MCPToolResult } from '../../../mcp/mcp.types';
 import { CustomMcpService } from '../../custom-mcp/custom-mcp.service';
 import { McpClientService } from '../../mcp-client/mcp-client.service';
@@ -29,16 +29,36 @@ export class DynamicToolsService {
   /** 取该租户当前所有可用的动态工具（标准 MCPTool 实例）。任何来源失败都跳过、不抛。 */
   async toolsFor(tenantId: string): Promise<MCPTool[]> {
     const tools: MCPTool[] = [];
+    const groups: MCPTool[][] = [];
     const used = new Set<string>();
+
+    // These inventories are independent. Load them together, then wrap in a
+    // stable order so completion timing cannot change names or quota allocation.
+    const [customRows, connections, builtin] = await Promise.all([
+      this.customMcp?.list(tenantId, { onlyEnabled: true } as any).catch((e) => {
+        this.logger.warn(`load custom-mcp tools failed tenant=${tenantId}: ${e?.message ?? e}`);
+        return [];
+      }) ?? [],
+      this.mcpClient?.enabledConnections(tenantId).catch((e) => {
+        this.logger.warn(`load external-mcp tools failed tenant=${tenantId}: ${e?.message ?? e}`);
+        return [];
+      }) ?? [],
+      this.mcpClient?.builtinTools().catch((e) => {
+        this.logger.warn(`load builtin-mcp tools failed: ${e?.message ?? e}`);
+        return null;
+      }) ?? null,
+    ]);
 
     // ── 来源 1：自定义 HTTP 工具（custom-mcp）──
     if (this.customMcp) {
       try {
-        const rows = await this.customMcp.list(tenantId, { onlyEnabled: true } as any);
-        for (const row of rows) {
-          if (tools.length >= this.MAX_PER_TENANT) break;
+        const custom: MCPTool[] = [];
+        groups.push(custom);
+        for (const row of customRows) {
+          if (row.enabled === false || row.credentialState === 'requires_resave') continue;
+          if (custom.length >= this.MAX_PER_TENANT) break;
           const name = uniqueName(`cmcp_${sanitize(row.name)}`, used);
-          tools.push(this.wrapCustomHttp(tenantId, name, row));
+          custom.push(this.wrapCustomHttp(tenantId, name, row));
         }
       } catch (e: any) {
         this.logger.warn(`load custom-mcp tools failed tenant=${tenantId}: ${e?.message ?? e}`);
@@ -48,13 +68,15 @@ export class DynamicToolsService {
     // ── 来源 2：外部 MCP server 的工具（读 DB 缓存的清单，不联网）──
     if (this.mcpClient) {
       try {
-        const conns = await this.mcpClient.enabledConnections(tenantId);
-        for (const conn of conns) {
+        for (const conn of connections) {
+          if ((conn as any).enabled === false || ((conn as any).status && (conn as any).status !== 'connected')) continue;
+          const remote: MCPTool[] = [];
+          groups.push(remote);
           for (const rt of conn.tools ?? []) {
-            if (tools.length >= this.MAX_PER_TENANT) break;
+            if (remote.length >= this.MAX_PER_TENANT) break;
             if (!rt?.name) continue;
             const name = uniqueName(`mcp_${sanitize(conn.name)}_${sanitize(rt.name)}`, used);
-            tools.push(this.wrapMcpTool(tenantId, name, conn, rt));
+            remote.push(this.wrapMcpTool(tenantId, name, conn, rt));
           }
         }
       } catch (e: any) {
@@ -65,13 +87,14 @@ export class DynamicToolsService {
     // ── 来源 3：平台内置 MCP（env SELLERSPRITE_MCP_URL，对所有租户的对话开放，内存缓存清单）──
     if (this.mcpClient) {
       try {
-        const builtin = await this.mcpClient.builtinTools();
         if (builtin) {
+          const platform: MCPTool[] = [];
+          groups.push(platform);
           for (const rt of builtin.tools) {
-            if (tools.length >= this.MAX_PER_TENANT) break;
+            if (platform.length >= this.MAX_PER_TENANT) break;
             if (!rt?.name) continue;
             const name = uniqueName(`${builtin.prefix}_${sanitize(rt.name)}`, used);
-            tools.push(this.wrapBuiltinTool(name, builtin.label, rt));
+            platform.push(this.wrapBuiltinTool(name, builtin.label, rt));
           }
         }
       } catch (e: any) {
@@ -79,6 +102,13 @@ export class DynamicToolsService {
       }
     }
 
+    // One source cannot consume every slot before later connections are seen.
+    for (let index = 0; index < this.MAX_PER_TENANT && tools.length < this.MAX_PER_TENANT; index++) {
+      for (const group of groups) {
+        if (tools.length >= this.MAX_PER_TENANT) break;
+        if (group[index]) tools.push(group[index]);
+      }
+    }
     return tools;
   }
 
@@ -87,7 +117,9 @@ export class DynamicToolsService {
     const svc = this.mcpClient!;
     const definition: MCPToolDefinition = {
       name: toolName,
-      description: `[${label}] ${rt.description || rt.name}（平台内置数据源，实时调用，结果可作市场依据）`,
+      description: `[${label}] ${rt.description || rt.name}（需部署者配置并验证上游凭据；核对实际返回的数据来源与时效）`,
+      requiresApproval: true,
+      ...(rt.annotations ? { remoteAnnotations: { ...rt.annotations } } : {}),
       input_schema: coerceObjectSchema(rt.inputSchema),
       avgDurationSec: 8,
       preferredTier: 'haiku',
@@ -95,8 +127,11 @@ export class DynamicToolsService {
     };
     return {
       definition,
-      async execute(input: any, _ctx: MCPToolContext): Promise<MCPToolResult> {
-        const r = await svc.callBuiltinTool(rt.name, (input ?? {}) as Record<string, unknown>);
+      async execute(input: any, ctx: MCPToolContext): Promise<MCPToolResult> {
+        ctx.signal?.throwIfAborted();
+        const r = await svc.callBuiltinTool(rt.name, (input ?? {}) as Record<string, unknown>, ctx.signal);
+        ctx.signal?.throwIfAborted();
+        if (r.isError) throw new Error('平台 MCP 工具返回执行错误，请检查连接调用日志');
         return {
           output: {
             ok: !r.isError,
@@ -111,11 +146,14 @@ export class DynamicToolsService {
   }
 
   /** 把一个外部 MCP server 工具包成 MCPTool。execute → McpClientService.callTool 代理。 */
-  private wrapMcpTool(tenantId: string, toolName: string, conn: { id: string; name: string }, rt: any): MCPTool {
+  private wrapMcpTool(tenantId: string, toolName: string, conn: { id: string; name: string; revision?: string }, rt: any): MCPTool {
     const svc = this.mcpClient!;
     const definition: MCPToolDefinition = {
       name: toolName,
       description: `[外部 MCP: ${conn.name}] ${rt.description || rt.name}（来自你连接的第三方 MCP server，返回内容未经平台校验）`,
+      // Third-party readOnlyHint is retained as a hint, never an authorization.
+      requiresApproval: true,
+      ...(rt.annotations ? { remoteAnnotations: { ...rt.annotations } } : {}),
       input_schema: coerceObjectSchema(rt.inputSchema),
       avgDurationSec: 6,
       preferredTier: 'haiku',
@@ -123,8 +161,12 @@ export class DynamicToolsService {
     };
     return {
       definition,
-      async execute(input: any, _ctx: MCPToolContext): Promise<MCPToolResult> {
-        const r = await svc.callTool(tenantId, conn.id, rt.name, (input ?? {}) as Record<string, unknown>);
+      async execute(input: any, ctx: MCPToolContext): Promise<MCPToolResult> {
+        if (ctx.tenantId !== tenantId) throw new ForbiddenException('tool tenant mismatch');
+        ctx.signal?.throwIfAborted();
+        const r = await svc.callTool(tenantId, conn.id, rt.name, (input ?? {}) as Record<string, unknown>, ctx.signal, conn.revision);
+        ctx.signal?.throwIfAborted();
+        if (r.isError) throw new Error('外部 MCP 工具返回执行错误，请检查连接调用日志');
         return {
           output: {
             ok: !r.isError,
@@ -150,6 +192,7 @@ export class DynamicToolsService {
       description:
         `[自定义外部工具] ${row.description || row.name}` +
         `（由本账号注册的 HTTP 端点，返回内容未经平台校验，引用时注明来源/谨慎采信）`,
+      requiresApproval: true,
       input_schema: coerceObjectSchema(row.inputSchema),
       avgDurationSec: 4,
       preferredTier: 'haiku',
@@ -157,8 +200,13 @@ export class DynamicToolsService {
     };
     return {
       definition,
-      async execute(input: any, _ctx: MCPToolContext): Promise<MCPToolResult> {
-        const r = await svc.invoke(tenantId, row.id, (input ?? {}) as Record<string, unknown>);
+      async execute(input: any, ctx: MCPToolContext): Promise<MCPToolResult> {
+        if (ctx.tenantId !== tenantId) throw new ForbiddenException('tool tenant mismatch');
+        ctx.signal?.throwIfAborted();
+        const revision = row.revision ?? (row.updatedAt instanceof Date ? row.updatedAt.toISOString() : row.updatedAt);
+        const r = await svc.invoke(tenantId, row.id, (input ?? {}) as Record<string, unknown>, ctx.signal, revision);
+        ctx.signal?.throwIfAborted();
+        if (r.error) throw new Error('自定义 HTTP 工具执行失败，请检查连接调用日志');
         return {
           output: {
             ok: !r.error,
@@ -198,13 +246,11 @@ function uniqueName(base: string, used: Set<string>): string {
 }
 
 /** 确保 input_schema 是 {type:'object', properties, required?}；坏数据兜底成空对象 schema。 */
-function coerceObjectSchema(schema: any): { type: 'object'; properties: Record<string, any>; required?: string[] } {
-  if (schema && typeof schema === 'object' && schema.properties && typeof schema.properties === 'object') {
-    return {
-      type: 'object',
-      properties: schema.properties,
-      ...(Array.isArray(schema.required) ? { required: schema.required } : {}),
-    };
+function coerceObjectSchema(schema: any): MCPToolDefinition['input_schema'] {
+  if (schema && typeof schema === 'object' && !Array.isArray(schema) && (schema.type === 'object' || (schema.properties && typeof schema.properties === 'object'))) {
+    // Preserve allOf/anyOf/$defs/additionalProperties and nested validation.
+    const copy = structuredClone(schema);
+    return { ...copy, type: 'object', properties: copy.properties ?? {} };
   }
   return { type: 'object', properties: {} };
 }

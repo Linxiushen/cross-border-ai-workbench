@@ -12,6 +12,20 @@ import type { Page, APIRequestContext } from '@playwright/test';
 export const WEB_BASE_URL = process.env.WEB_BASE_URL ?? 'http://localhost:3000';
 export const API_BASE_URL = process.env.API_BASE_URL ?? 'http://localhost:3001';
 
+/** Explicit opt-in: these scenarios can start paid model/background work. */
+export const ALLOW_MODEL_GENERATION = process.env.E2E_ALLOW_MODEL_GENERATION === '1';
+export const MODEL_GENERATION_SKIP_REASON =
+  'Requires E2E_ALLOW_MODEL_GENERATION=1 and an approved isolated model/data-provider setup';
+
+if (ALLOW_MODEL_GENERATION) {
+  for (const value of [WEB_BASE_URL, API_BASE_URL, process.env.E2E_BROWSER_API_BASE_URL].filter(Boolean) as string[]) {
+    const url = new URL(value);
+    if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+      throw new Error('Model-generating E2E tests are restricted to an isolated loopback web/API setup');
+    }
+  }
+}
+
 export const ADMIN_EMAIL = process.env.E2E_ADMIN_EMAIL ?? 'admin@neptune.local';
 export const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD ?? 'AdminNeptune2026!';
 
@@ -27,7 +41,7 @@ export const REFRESH_KEY = 'neptune.refresh_token';
 export function uniqueEmail(bucket = 'e2e'): string {
   const ts = Date.now();
   const rand = Math.random().toString(36).slice(2, 8);
-  return `${bucket}-${ts}-${rand}@neptune.local`;
+  return `qa-e2e-${bucket}-${ts}-${rand}@neptune.local`;
 }
 
 /* ────────────────────────────  Auth helpers  ─────────────────────────── */

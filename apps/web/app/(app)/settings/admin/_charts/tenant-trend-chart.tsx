@@ -22,10 +22,10 @@ export function TenantTrendChart({ data, softCapUsd }: { data: TenantTrendPoint[
   return (
     <ResponsiveContainer width="100%" height={180}>
       <LineChart data={data}>
-        <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-        <XAxis dataKey="day" tick={{ fontSize: 11 }} />
-        <YAxis tickFormatter={(v) => `$${v.toFixed(2)}`} tick={{ fontSize: 11 }} />
-        <Tooltip formatter={(v: any) => (typeof v === 'number' ? `$${v.toFixed(4)}` : String(v))} />
+        <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--border))" />
+        <XAxis dataKey="day" tick={{ fontSize: 11, fill: 'rgb(var(--fg-muted))' }} />
+        <YAxis tickFormatter={(v) => `$${v.toFixed(2)}`} tick={{ fontSize: 11, fill: 'rgb(var(--fg-muted))' }} />
+        <Tooltip contentStyle={{ background: 'rgb(var(--bg-elev))', color: 'rgb(var(--fg))', border: '1px solid rgb(var(--border))' }} formatter={(v: any) => (typeof v === 'number' ? `$${v.toFixed(4)}` : String(v))} />
         <Legend wrapperStyle={{ fontSize: 11 }} />
         <Line type="monotone" dataKey="total" stroke="#3b82f6" name="每日花费" dot={false} strokeWidth={2} />
         <Line type="monotone" dataKey="cumulative" stroke="#dc2626" name="累计" dot={false} strokeDasharray="4 4" />

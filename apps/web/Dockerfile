@@ -13,7 +13,9 @@ RUN pnpm install --frozen-lockfile --filter @linkfox/web... --filter @linkfox/sh
 COPY apps/web ./apps/web
 COPY packages/shared ./packages/shared
 
-ARG NEXT_PUBLIC_API_URL=https://api.neptune.local
+# The production Compose stack provides its own build arg. This default keeps
+# direct Docker builds on the service alias used by the deployed network.
+ARG NEXT_PUBLIC_API_URL=http://api:3001
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 RUN pnpm --filter @linkfox/web build
 
@@ -23,6 +25,7 @@ RUN addgroup -g 1001 -S nodejs && adduser -S neptune -u 1001 -G nodejs
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
+ENV HOSTNAME=0.0.0.0
 
 # Next.js standalone 模式
 COPY --from=builder --chown=neptune:nodejs /app/apps/web/.next/standalone ./

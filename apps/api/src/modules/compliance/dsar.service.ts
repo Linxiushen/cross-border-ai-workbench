@@ -1,4 +1,5 @@
 import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma.service';
 
 const DSAR_DUE_DAYS = 30; // GDPR 法定 30 天
@@ -23,10 +24,13 @@ export class DsarService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(input: { tenantId: string; subjectEmail: string; type: 'export' | 'delete' | 'rectify'; reason?: string; requestedBy?: string }) {
-    const subjectEmail = input.subjectEmail.toLowerCase();
+  async create(input: { tenantId: string; subjectEmail: string; type: 'export' | 'delete' | 'rectify'; reason?: string; requestedBy: string }) {
+    const subjectEmail = input.subjectEmail.trim().toLowerCase();
     // 关联到 user（如果是平台用户）
-    const user = await this.prisma.user.findUnique({ where: { email: subjectEmail } }).catch(() => null);
+    const user = await this.prisma.user.findFirst({
+      where: { tenantId: input.tenantId, email: subjectEmail },
+      select: { id: true },
+    });
     return this.prisma.complianceDsarRequest.create({
       data: {
         tenantId: input.tenantId,
@@ -46,8 +50,8 @@ export class DsarService {
   }
 
   async get(tenantId: string, id: string) {
-    const r = await this.prisma.complianceDsarRequest.findUnique({ where: { id } });
-    if (!r || r.tenantId !== tenantId) throw new NotFoundException();
+    const r = await this.prisma.complianceDsarRequest.findFirst({ where: { id, tenantId } });
+    if (!r) throw new NotFoundException('DSAR request not found');
     return r;
   }
 
@@ -57,7 +61,6 @@ export class DsarService {
    */
   async processExport(tenantId: string, id: string): Promise<{ data: Record<string, any>; summary: Record<string, number> }> {
     const req = await this.get(tenantId, id);
-    await this.prisma.complianceDsarRequest.update({ where: { id }, data: { status: 'processing' } });
 
     const email = req.subjectEmail;
     const data: Record<string, any> = {};
@@ -65,12 +68,13 @@ export class DsarService {
 
     // user 记录
     if (req.subjectUserId) {
-      data.user = await this.prisma.user.findUnique({
-        where: { id: req.subjectUserId },
-        select: { id: true, email: true, displayName: true, locale: true, timezone: true, createdAt: true, lastLoginAt: true },
-      });
-      summary.user = data.user ? 1 : 0;
+      data.user = await this.getOwnedSubjectUser(tenantId, req.subjectUserId, email);
+      summary.user = 1;
+    }
 
+    await this.updateRequest(tenantId, id, { status: 'processing' });
+
+    if (req.subjectUserId) {
       // 对话 + 消息
       const convs = await this.prisma.conversation.findMany({ where: { tenantId, userId: req.subjectUserId }, select: { id: true, title: true, createdAt: true } });
       data.conversations = convs;
@@ -101,10 +105,7 @@ export class DsarService {
     data.consentRecords = consents;
     summary.consentRecords = consents.length;
 
-    await this.prisma.complianceDsarRequest.update({
-      where: { id },
-      data: { status: 'completed', completedAt: new Date(), affectedSummary: summary as any },
-    });
+    await this.updateRequest(tenantId, id, { status: 'completed', completedAt: new Date(), affectedSummary: summary as any });
     return { data, summary };
   }
 
@@ -115,42 +116,45 @@ export class DsarService {
   async processDelete(tenantId: string, id: string): Promise<{ summary: Record<string, number> }> {
     const req = await this.get(tenantId, id);
     if (req.type !== 'delete') throw new BadRequestException('not a delete request');
-    await this.prisma.complianceDsarRequest.update({ where: { id }, data: { status: 'processing' } });
 
     const email = req.subjectEmail;
     const summary: Record<string, number> = {};
+    const subjectUser = req.subjectUserId
+      ? await this.getOwnedSubjectUser(tenantId, req.subjectUserId, email)
+      : null;
+
+    await this.updateRequest(tenantId, id, { status: 'processing' });
 
     // 物理删除联系人 + 同意
     summary.emailContacts = (await this.prisma.emailContact.deleteMany({ where: { tenantId, email } })).count;
     summary.consentRecords = (await this.prisma.consentRecord.deleteMany({ where: { tenantId, email } })).count;
 
-    if (req.subjectUserId) {
-      summary.memories = (await this.prisma.userMemory.deleteMany({ where: { tenantId, userId: req.subjectUserId } })).count;
+    if (subjectUser) {
+      summary.memories = (await this.prisma.userMemory.deleteMany({ where: { tenantId, userId: subjectUser.id } })).count;
       // 用户软匿名化（不删行，避免 FK 雪崩 + 保留账务）
-      const anonEmail = `deleted-${req.subjectUserId.slice(0, 8)}@anonymized.local`;
-      await this.prisma.user.update({
-        where: { id: req.subjectUserId },
+      const anonEmail = `deleted-${subjectUser.id}@anonymized.local`;
+      const anonymized = await this.prisma.user.updateMany({
+        where: { id: subjectUser.id, tenantId, email },
         data: { email: anonEmail, displayName: 'Deleted User', phone: null, avatarUrl: null, status: 'disabled' },
-      }).catch(() => {});
-      summary.userAnonymized = 1;
+      });
+      if (anonymized.count !== 1) throw new NotFoundException('DSAR subject not found');
+      summary.userAnonymized = anonymized.count;
     }
 
     // 匿名化 amazon 订单买家信息
     summary.ordersAnonymized = (await this.prisma.amazonOrder.updateMany({
       where: { account: { tenantId }, buyerEmail: email },
-      data: { buyerEmail: null, buyerName: null, shippingAddress: undefined },
+      data: { buyerEmail: null, buyerName: null, shippingAddress: Prisma.DbNull },
     })).count;
 
-    await this.prisma.complianceDsarRequest.update({
-      where: { id },
-      data: { status: 'completed', completedAt: new Date(), affectedSummary: summary as any },
-    });
+    await this.updateRequest(tenantId, id, { status: 'completed', completedAt: new Date(), affectedSummary: summary as any });
     return { summary };
   }
 
   async reject(tenantId: string, id: string, reason: string) {
     await this.get(tenantId, id);
-    return this.prisma.complianceDsarRequest.update({ where: { id }, data: { status: 'rejected', reason } });
+    await this.updateRequest(tenantId, id, { status: 'rejected', reason });
+    return this.get(tenantId, id);
   }
 
   /** 超期未完成的 DSAR —— cron / dashboard 用 */
@@ -163,5 +167,19 @@ export class DsarService {
       },
       orderBy: { dueAt: 'asc' },
     });
+  }
+
+  private async getOwnedSubjectUser(tenantId: string, userId: string, email: string) {
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, tenantId, email },
+      select: { id: true, email: true, displayName: true, locale: true, timezone: true, createdAt: true, lastLoginAt: true },
+    });
+    if (!user) throw new NotFoundException('DSAR subject not found');
+    return user;
+  }
+
+  private async updateRequest(tenantId: string, id: string, data: Record<string, unknown>): Promise<void> {
+    const result = await this.prisma.complianceDsarRequest.updateMany({ where: { id, tenantId }, data });
+    if (result.count !== 1) throw new NotFoundException('DSAR request not found');
   }
 }

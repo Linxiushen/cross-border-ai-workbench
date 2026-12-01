@@ -263,7 +263,7 @@ function Inner() {
           Observability
         </div>
         <div className="flex items-baseline justify-between gap-4 flex-wrap">
-          <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">Agent 可观测性</h1>
+          <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">Agent 可观测性</h1>
           <div className="flex items-center gap-2">
             <button
               onClick={copyShareLink}
@@ -347,6 +347,7 @@ function Inner() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索 run id / model / 错误消息… (按 /)"
+            aria-label="搜索运行 ID、模型或错误消息"
             className="w-full px-3 py-2 text-sm rounded-xl border border-cream-400 bg-white text-ink-800 placeholder-ink-400 focus:outline-none focus:border-claude-orange/60"
           />
           {query && (

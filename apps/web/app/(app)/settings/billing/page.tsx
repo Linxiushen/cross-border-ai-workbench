@@ -1,8 +1,10 @@
 'use client';
 
-import { useEffect, useState, Suspense } from 'react';
+import { useCallback, useEffect, useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { api } from '@/lib/api';
+import { LoadError } from '@/components/ui/load-error';
+import { friendlyError } from '@/lib/error-message';
 
 interface CatalogItem {
   id: string;
@@ -42,14 +44,24 @@ function BillingPageInner() {
   const [provider, setProvider] = useState<'stripe' | 'wechat' | 'alipay'>('stripe');
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(status === 'success' ? '✓ 支付成功！积分已自动到账。' : null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const refresh = async () => {
-    const [c, o] = await Promise.all([api.listCatalog(), api.listOrders()]);
-    setCatalog(c.items as any);
-    setOrders(o as any);
-  };
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [c, o] = await Promise.all([api.listCatalog(), api.listOrders()]);
+      setCatalog(c.items as any);
+      setOrders(o as any);
+    } catch (error) {
+      setLoadError(friendlyError(error));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-  useEffect(() => { refresh(); }, []);
+  useEffect(() => { void refresh(); }, [refresh]);
 
   async function onCheckout(catalogId: string) {
     setBusy(catalogId);
@@ -86,7 +98,7 @@ function BillingPageInner() {
   return (
     <main className="px-4 sm:px-6 lg:px-10 py-8 lg:py-12 max-w-5xl mx-auto">
       <div className="mb-10">
-        <h1 className="font-serif text-3xl text-ink-900">充值 & 套餐</h1>
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 font-semibold">充值 & 套餐</h1>
         <p className="text-ink-500 mt-2">选择按需加购积分包，或订阅套餐享受更高额度与优先级</p>
       </div>
 
@@ -98,7 +110,10 @@ function BillingPageInner() {
         }`}>{note}</div>
       )}
 
-      <div className="mb-6 flex gap-2 text-sm">
+      {loading ? <p role="status" className="py-12 text-sm text-ink-400">正在加载套餐与订单…</p> : loadError ? (
+        <LoadError title="套餐与订单加载失败" message={loadError} onRetry={() => void refresh()} />
+      ) : <>
+      <div className="mb-6 flex flex-wrap items-center gap-2 text-sm">
         <span className="text-ink-500 mr-2">支付方式</span>
         {(['stripe', 'wechat', 'alipay'] as const).map((p) => (
           <button
@@ -156,6 +171,7 @@ function BillingPageInner() {
           ))}
         </div>
       </section>
+      </>}
     </main>
   );
 }

@@ -1,15 +1,18 @@
 import { Module, Logger } from '@nestjs/common';
 import { AgentController, AgentAdminController } from './agent.controller';
 import { AgentService } from './agent.service';
+import { agentRuntimeChoice } from '../../common/env';
 import { AdminGuard } from '../admin/admin.guard';
 import { AGENT_RUNTIME } from './runtime/agent-runtime.interface';
 import { MockAgentRuntime } from './runtime/mock-agent.runtime';
 import { AnthropicAgentRuntime } from './runtime/anthropic-agent.runtime';
+import { GatewayAgentRuntime } from './runtime/gateway-agent.runtime';
+import { ModelGatewayModule } from '../model-gateway/model-gateway.module';
 import { ReflexionService } from './runtime/reflexion.service';
 import { GroundingJudgeService } from './runtime/grounding-judge.service';
-import { ContextCompactorService } from './runtime/context-compactor.service';
 import { ConversationBudgetService } from './runtime/conversation-budget.service';
 import { ApprovalService } from './runtime/approval.service';
+import { AgentRunLeaseModule } from './runtime/agent-run-lease.module';
 import { SpeculativeToolService } from './runtime/speculative-exec.service';
 import { ToolRecoveryService } from './runtime/tool-recovery.service';
 import { ToolChainService } from './runtime/tool-chain.service';
@@ -24,18 +27,21 @@ import { ByokModule } from '../byok/byok.module';
 import { BillingModule } from '../billing/billing.module';
 import { CustomMcpModule } from '../custom-mcp/custom-mcp.module';
 import { McpClientModule } from '../mcp-client/mcp-client.module';
+import { AgentCapabilitiesService } from '../agent-capabilities/agent-capabilities.service';
+import { WorkstationProjectsModule } from '../workstation-projects/workstation-projects.module';
 
 @Module({
-  imports: [MCPModule, AgentObservabilityModule, ByokModule, BillingModule, CustomMcpModule, McpClientModule],
+  imports: [MCPModule, AgentObservabilityModule, ByokModule, BillingModule, CustomMcpModule, McpClientModule, ModelGatewayModule, WorkstationProjectsModule, AgentRunLeaseModule],
   controllers: [AgentController, AgentAdminController],
   providers: [
     AgentService,
+    AgentCapabilitiesService,
     AdminGuard,
     MockAgentRuntime,
     AnthropicAgentRuntime,
+    GatewayAgentRuntime,
     ReflexionService,
     GroundingJudgeService,
-    ContextCompactorService,
     ConversationBudgetService,
     ApprovalService,
     SpeculativeToolService,
@@ -48,18 +54,20 @@ import { McpClientModule } from '../mcp-client/mcp-client.module';
     DynamicToolsService,
     {
       provide: AGENT_RUNTIME,
-      useFactory: (mock: MockAgentRuntime, anthropic: AnthropicAgentRuntime) => {
-        const choice = process.env.AGENT_RUNTIME || 'mock';
+      useFactory: (mock: MockAgentRuntime, anthropic: AnthropicAgentRuntime, gateway: GatewayAgentRuntime) => {
+        const choice = agentRuntimeChoice();
         Logger.log(`Using agent runtime: ${choice}`, 'AgentModule');
-        if (choice === 'anthropic' && process.env.ANTHROPIC_API_KEY) return anthropic;
-        if (choice === 'anthropic') {
-          Logger.warn('AGENT_RUNTIME=anthropic but ANTHROPIC_API_KEY missing, falling back to mock', 'AgentModule');
-        }
-        return mock;
+        // Tenant BYOK is resolved per request, so no global key is required here.
+        const fallback = choice === 'anthropic' ? anthropic : mock;
+        return {
+          name: fallback.name,
+          converse: (req: import('./runtime/agent-runtime.interface').AgentTurnRequest) =>
+            req.connectionId ? gateway.converse(req) : fallback.converse(req),
+        };
       },
-      inject: [MockAgentRuntime, AnthropicAgentRuntime],
+      inject: [MockAgentRuntime, AnthropicAgentRuntime, GatewayAgentRuntime],
     },
   ],
-  exports: [AgentService],
+  exports: [AgentService, AgentCapabilitiesService],
 })
 export class AgentModule {}

@@ -4,6 +4,8 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { request, ApiError, getToken } from '@/lib/api';
+import { createLatestRequestGuard, isAbortError } from '@/lib/latest-request';
+import { createPollLoop } from '@/lib/poll-loop';
 import { toast } from '@/components/ui/toast';
 import { ScoreRadar } from '@/components/opportunity-finder/score-radar';
 import {
@@ -141,7 +143,8 @@ function ScanDetailInner() {
   const [recentEvents, setRecentEvents] = useState<SseEvent[]>([]);
   const [sseConnected, setSseConnected] = useState(false);
   const esRef = useRef<EventSource | null>(null);
-  const pollFallbackRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const loadRequests = useRef(createLatestRequestGuard());
+  const pollFallbackRef = useRef<ReturnType<typeof createPollLoop> | null>(null);
 
   // Drawer state
   const [selectedNiche, setSelectedNiche] = useState<Niche | null>(null);
@@ -161,8 +164,12 @@ function ScanDetailInner() {
 
   const load = useCallback(async () => {
     if (!scanId) return;
+    const ticket = loadRequests.current.begin();
     try {
-      const res = await request<ScanDetail>(`/opportunity-finder/scans/${scanId}`);
+      const res = await request<ScanDetail>(`/opportunity-finder/scans/${scanId}`, {
+        signal: ticket.signal,
+      });
+      if (!loadRequests.current.isCurrent(ticket)) return;
       setData(res);
       // Surface provenance whenever Stream B has wrapped the payload.
       // We extract from the raw response, not the typed shape, so we don't
@@ -171,6 +178,7 @@ function ScanDetailInner() {
       if (res.scan.status === 'done') setCurrentStage('done');
       else if (res.scan.status === 'failed') setCurrentStage('queued');
     } catch (e: any) {
+      if (!loadRequests.current.isCurrent(ticket) || isAbortError(e)) return;
       if (e instanceof ApiError && e.status === 404) {
         toast.error('扫描不存在或无权访问');
         router.replace('/opportunity-finder');
@@ -180,50 +188,60 @@ function ScanDetailInner() {
         toast.error('加载扫描详情失败');
       }
     } finally {
-      setLoading(false);
+      if (loadRequests.current.isCurrent(ticket)) setLoading(false);
+      loadRequests.current.finish(ticket);
     }
   }, [scanId, router]);
 
   useEffect(() => {
-    load();
+    setLoading(true);
+    setData(null);
+    setProvenance(null);
+    void load();
+    return () => loadRequests.current.cancel();
   }, [load]);
 
   // ── SSE subscription ──────────────────────────────────────
   const startPollFallback = useCallback(() => {
     if (pollFallbackRef.current) return;
-    pollFallbackRef.current = setInterval(() => {
-      load();
-    }, 4000);
+    const loop = createPollLoop(load, 4000);
+    pollFallbackRef.current = loop;
+    loop.start();
   }, [load]);
 
   const stopPollFallback = useCallback(() => {
-    if (pollFallbackRef.current) {
-      clearInterval(pollFallbackRef.current);
-      pollFallbackRef.current = null;
-    }
+    const loop = pollFallbackRef.current;
+    pollFallbackRef.current = null;
+    loop?.stop();
   }, []);
 
+  const loadedScanId = data?.scan.id;
+  const scanStatus = data?.scan.status;
   useEffect(() => {
-    if (!data || !scanId) return;
-    if (data.scan.status !== 'running' && data.scan.status !== 'queued') {
+    if (!scanStatus || !scanId || loadedScanId !== scanId) {
+      stopPollFallback();
+      return () => stopPollFallback();
+    }
+    if (scanStatus !== 'running' && scanStatus !== 'queued') {
       // closed states — make sure no SSE / poll lingering
       if (esRef.current) {
         esRef.current.close();
         esRef.current = null;
       }
       stopPollFallback();
-      return;
+      setSseConnected(false);
+      return () => stopPollFallback();
     }
 
     // open SSE
     if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
       startPollFallback();
-      return;
+      return () => stopPollFallback();
     }
     const token = getToken();
     if (!token) {
       startPollFallback();
-      return;
+      return () => stopPollFallback();
     }
 
     const url = `/api/v1/opportunity-finder/scans/${scanId}/stream?access_token=${encodeURIComponent(token)}`;
@@ -232,11 +250,13 @@ function ScanDetailInner() {
       es = new EventSource(url);
     } catch {
       startPollFallback();
-      return;
+      return () => stopPollFallback();
     }
+    let active = true;
     esRef.current = es;
 
     const handleEvent = (name: string) => (msg: MessageEvent) => {
+      if (!active) return;
       try {
         const parsed = JSON.parse(msg.data) as SseEvent;
         parsed.name = name;
@@ -250,10 +270,10 @@ function ScanDetailInner() {
         });
         if (name === 'opportunity.scan.done' || stage === 'done') {
           // pull final data
-          load();
+          void load();
         }
         if (name === 'opportunity.scan.failed') {
-          load();
+          void load();
           toast.error('扫描失败');
         }
       } catch {
@@ -262,11 +282,13 @@ function ScanDetailInner() {
     };
 
     es.onopen = () => {
+      if (!active) return;
       setSseConnected(true);
       stopPollFallback();
     };
 
     es.onerror = () => {
+      if (!active) return;
       setSseConnected(false);
       // EventSource auto-reconnects; if it dies persistently (404/closed), spin up poll
       if (es.readyState === EventSource.CLOSED) {
@@ -300,12 +322,17 @@ function ScanDetailInner() {
     es.onmessage = handleEvent('message');
 
     return () => {
+      active = false;
       for (const [n, h] of handlers) es.removeEventListener(n, h);
+      es.onopen = null;
+      es.onerror = null;
+      es.onmessage = null;
       es.close();
       if (esRef.current === es) esRef.current = null;
+      stopPollFallback();
       setSseConnected(false);
     };
-  }, [data, scanId, load, startPollFallback, stopPollFallback]);
+  }, [loadedScanId, scanStatus, scanId, load, startPollFallback, stopPollFallback]);
 
   // ── actions ──
   const rerun = useCallback(async () => {
@@ -595,7 +622,7 @@ function ScanHeader({
           <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-1">
             Scan Detail
           </div>
-          <h1 className="font-serif text-2xl text-ink-900 tracking-tightish truncate">{subject}</h1>
+          <h1 className="font-sans text-2xl text-ink-900 tracking-tightish truncate font-semibold">{subject}</h1>
           <div className="mt-2 flex items-center gap-2 flex-wrap">
             <MarketplaceBadge marketplace={scan.marketplace} />
             <StatusPill status={scan.status} />
@@ -852,7 +879,7 @@ function NicheCardSix({ niche, onOpen }: { niche: Niche; onOpen: () => void }) {
       </div>
 
       <div className="flex items-center justify-center bg-cream-50 border border-cream-200 rounded-lg py-2 my-1">
-        <ScoreRadar dimensions={radarDims} size={168} color="#CC785C" rings={3} labelSize={9} />
+        <ScoreRadar dimensions={radarDims} size={168} color="#9383BC" rings={3} labelSize={9} />
       </div>
 
       {snippet && (
@@ -1179,13 +1206,13 @@ function ForecastChart({ niche }: { niche: Niche }) {
             />
           );
         })}
-        <path d={areaPath} fill="rgba(204, 120, 92, 0.15)" />
-        <path d={linePath} fill="none" stroke="#CC785C" strokeWidth={1.6} />
+        <path d={areaPath} fill="rgba(15, 143, 111, 0.15)" />
+        <path d={linePath} fill="none" stroke="#9383BC" strokeWidth={1.6} />
         {/* endpoints */}
         {xy.length > 0 && (
           <>
-            <circle cx={xy[0][0]} cy={xy[0][1]} r={2.5} fill="#CC785C" />
-            <circle cx={xy[xy.length - 1][0]} cy={xy[xy.length - 1][1]} r={3} fill="#CC785C" />
+            <circle cx={xy[0][0]} cy={xy[0][1]} r={2.5} fill="#9383BC" />
+            <circle cx={xy[xy.length - 1][0]} cy={xy[xy.length - 1][1]} r={3} fill="#9383BC" />
           </>
         )}
       </svg>

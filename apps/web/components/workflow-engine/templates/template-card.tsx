@@ -69,13 +69,13 @@ export function TemplateCard({
     <div
       onMouseEnter={() => setHovering(true)}
       onMouseLeave={() => setHovering(false)}
-      className={`bg-white border rounded-xl p-5 transition-all flex flex-col gap-3 ${
-        hovering ? 'border-claude-orange shadow-lift -translate-y-0.5' : 'border-cream-400 shadow-soft'
+      className={`material-card flex flex-col gap-4 rounded-[24px] p-6 transition-all ${
+        hovering ? 'shadow-lift -translate-y-0.5' : ''
       }`}
     >
       {/* Header */}
       <div className="flex items-start gap-3">
-        <div className="text-2xl w-10 h-10 rounded-lg bg-cream-100 flex items-center justify-center shrink-0">
+        <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-2xl ${template.difficulty === 'beginner' ? 'tone-mint' : template.difficulty === 'intermediate' ? 'tone-butter' : 'tone-lavender'}`}>
           {ICON[template.icon] ?? '⚙️'}
         </div>
         <div className="flex-1 min-w-0">
@@ -126,7 +126,7 @@ export function TemplateCard({
         <button
           onClick={onClone}
           disabled={busy}
-          className="ml-auto bg-claude-orange text-white text-xs px-3 py-1.5 rounded hover:bg-claude-600 transition-colors disabled:opacity-50"
+          className="ml-auto rounded-full bg-ink-900 px-4 py-2 text-xs text-white transition-colors hover:bg-ink-800 disabled:opacity-50"
         >
           {busy ? '克隆中…' : '使用此模板 →'}
         </button>

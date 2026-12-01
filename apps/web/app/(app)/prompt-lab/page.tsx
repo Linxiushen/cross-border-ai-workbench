@@ -247,7 +247,7 @@ function PromptLabContent() {
           <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
             Prompt Lab
           </div>
-          <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">
+          <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">
             Prompt Library
           </h1>
           <p className="text-ink-500 mt-2 text-sm leading-relaxed max-w-xl">
@@ -272,9 +272,11 @@ function PromptLabContent() {
               value={filter.q}
               onChange={(e) => setFilter((f) => ({ ...f, q: e.target.value }))}
               placeholder="Search by name…"
+              aria-label="Search prompts by name"
               className="w-full px-3 py-1.5 text-xs bg-cream-50 border border-cream-300 rounded-md focus:outline-none focus:border-claude-orange"
             />
             <select
+              aria-label="Prompt category"
               value={filter.category}
               onChange={(e) => setFilter((f) => ({ ...f, category: e.target.value }))}
               className="w-full px-3 py-1.5 text-xs bg-cream-50 border border-cream-300 rounded-md focus:outline-none focus:border-claude-orange"
@@ -294,6 +296,7 @@ function PromptLabContent() {
                 value={filter.tag}
                 onChange={(e) => setFilter((f) => ({ ...f, tag: e.target.value }))}
                 placeholder="#listing"
+                aria-label="Tag"
                 className="flex-1 px-2 py-1 text-xs bg-cream-50 border border-cream-300 rounded-md focus:outline-none focus:border-claude-orange"
               />
               {(filter.q || filter.category || filter.tag) && (

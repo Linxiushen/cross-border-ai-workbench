@@ -3,6 +3,7 @@ import { MCPTool, MCPToolContext, MCPToolResult, MCPToolDefinition } from '../mc
 import { ImageService } from '../../modules/image/image.service';
 import { BillingService } from '../../modules/billing/billing.service';
 import { PrismaService } from '../../common/prisma.service';
+import { imageJobBilling } from './image-job-billing';
 
 const FEATURE_LABELS: Record<string, string> = {
   v01_ai_model: 'AI 模特换脸',
@@ -123,13 +124,7 @@ export class ImageGenerationTool implements MCPTool {
       id: a.id,
     }));
 
-    if (ctx.emit) {
-      ctx.emit({
-        type: 'credit_used',
-        amount: result.estimatedCredits,
-        balance: await this.billing.getBalance(ctx.tenantId),
-      });
-    }
+    const settledBilling = await imageJobBilling(this.prisma, this.billing, ctx, jobId, result.estimatedCredits);
 
     return {
       output: {
@@ -137,9 +132,10 @@ export class ImageGenerationTool implements MCPTool {
         feature: FEATURE_LABELS[input.feature_code],
         image_count: artifacts.length,
         image_urls: artifacts.map((a) => a.url),
+        ...settledBilling.output,
       },
       artifacts,
-      creditsCharged: result.estimatedCredits,
+      creditsCharged: settledBilling.creditsCharged,
     };
   }
 }

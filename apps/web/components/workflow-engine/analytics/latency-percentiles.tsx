@@ -44,13 +44,14 @@ export function LatencyPercentiles({
       <div style={{ height }} className="mt-3">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={series} margin={{ top: 10, right: 20, left: 0, bottom: 0 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#EFE6D9" />
-            <XAxis dataKey="bucketShort" tick={{ fontSize: 11, fill: '#7A6E5D' }} />
-            <YAxis tick={{ fontSize: 11, fill: '#7A6E5D' }} tickFormatter={fmtMsAxis} />
+            <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--border))" />
+            <XAxis dataKey="bucketShort" tick={{ fontSize: 11, fill: 'rgb(var(--fg-muted))' }} />
+            <YAxis tick={{ fontSize: 11, fill: 'rgb(var(--fg-muted))' }} tickFormatter={fmtMsAxis} />
             <Tooltip
               contentStyle={{
-                backgroundColor: 'white',
-                border: '1px solid #EFE6D9',
+                backgroundColor: 'rgb(var(--bg-elev))',
+                color: 'rgb(var(--fg))',
+                border: '1px solid rgb(var(--border))',
                 borderRadius: 8,
                 fontSize: 12,
               }}
@@ -58,9 +59,9 @@ export function LatencyPercentiles({
             />
             <Legend wrapperStyle={{ fontSize: 12 }} />
             <Line type="monotone" dataKey="p50" name="p50" stroke="#10B981" strokeWidth={2} dot={false} />
-            <Line type="monotone" dataKey="p95" name="p95" stroke="#CC785C" strokeWidth={2} dot={false} />
+            <Line type="monotone" dataKey="p95" name="p95" stroke="#0F8F6F" strokeWidth={2} dot={false} />
             <Line type="monotone" dataKey="p99" name="p99" stroke="#EF4444" strokeWidth={2} dot={false} />
-            <Line type="monotone" dataKey="avg" name="avg" stroke="#7A6E5D" strokeWidth={1.5} strokeDasharray="4 3" dot={false} />
+            <Line type="monotone" dataKey="avg" name="avg" stroke="rgb(var(--fg-muted))" strokeWidth={1.5} strokeDasharray="4 3" dot={false} />
           </LineChart>
         </ResponsiveContainer>
       </div>

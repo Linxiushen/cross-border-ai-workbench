@@ -64,7 +64,7 @@ export function NodeParamForm({ schema, value, onChange, missing = [] }: Props) 
 }
 
 function FieldInput({ fieldKey, spec, value, onChange, invalid }: { fieldKey: string; spec: ParamSpec; value: any; onChange: (v: any) => void; invalid: boolean }) {
-  const cls = `w-full border rounded px-2.5 py-1.5 text-sm font-mono ${invalid ? 'border-red-400 bg-red-50' : 'border-ink-200 focus:border-claude-orange'} outline-none`;
+  const cls = `material-inset w-full rounded-xl border px-3 py-2 text-sm font-mono ${invalid ? 'border-red-400 bg-red-50' : 'border-transparent focus:border-claude-orange'} outline-none`;
   const type = spec.type ?? 'string';
 
   if (type === 'boolean') {

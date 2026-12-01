@@ -1,8 +1,9 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { PublishService } from './publish.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, AuthUser } from '../../common/current-user.decorator';
+import { AddPublishTargetDto, CreatePublishProductDto } from './dto/publish.dto';
 
 @ApiTags('publish')
 @ApiBearerAuth()
@@ -27,13 +28,18 @@ export class PublishController {
   }
 
   @Post('products')
-  createProduct(@CurrentUser() user: AuthUser, @Body() body: any) {
-    return this.svc.createProduct({ tenantId: user.tenantId, userId: user.userId, ...body });
+  createProduct(@CurrentUser() user: AuthUser, @Body() body: CreatePublishProductDto) {
+    return this.svc.createProduct(user.tenantId, user.userId, body);
   }
 
   @Post('products/:id/targets')
-  addTarget(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: { channel: string }) {
+  addTarget(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string, @Body() body: AddPublishTargetDto) {
     return this.svc.addTarget(user.tenantId, id, body.channel);
+  }
+
+  @Post('targets/:targetId/export')
+  exportTarget(@CurrentUser() user: AuthUser, @Param('targetId', new ParseUUIDPipe()) targetId: string) {
+    return this.svc.exportTarget(user.tenantId, targetId);
   }
 
   @Post('targets/:targetId/validate')

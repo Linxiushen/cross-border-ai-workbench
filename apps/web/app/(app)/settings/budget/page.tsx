@@ -182,7 +182,7 @@ function BudgetInner() {
   return (
     <main className="px-4 sm:px-6 lg:px-10 py-8 lg:py-12 max-w-6xl mx-auto">
       <div className="mb-8">
-        <h1 className="font-serif text-3xl text-ink-900">预算与告警</h1>
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 font-semibold">预算与告警</h1>
         <p className="text-ink-500 mt-2">
           为本租户设置月度 AI 成本预算，并在接近上限时通过站内消息 + 邮件提醒相关人员。
         </p>
@@ -230,8 +230,9 @@ function BudgetInner() {
         <div className="font-serif text-lg text-ink-900 mb-4">预算配置</div>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div>
-            <label className="block text-sm font-medium text-ink-700 mb-1">月度预算（USD）</label>
+            <label htmlFor="monthly-budget" className="block text-sm font-medium text-ink-700 mb-1">月度预算（USD）</label>
             <input
+              id="monthly-budget"
               type="number"
               step="1"
               min="0"
@@ -242,8 +243,9 @@ function BudgetInner() {
             <p className="text-xs text-ink-400 mt-1">本月所有 Agent run 累计的 cost USD。</p>
           </div>
           <div>
-            <label className="block text-sm font-medium text-ink-700 mb-1">告警阈值（%，逗号分隔）</label>
+            <label htmlFor="budget-thresholds" className="block text-sm font-medium text-ink-700 mb-1">告警阈值（%，逗号分隔）</label>
             <input
+              id="budget-thresholds"
               type="text"
               value={thresholdsInput}
               onChange={(e) => setThresholdsInput(e.target.value)}
@@ -253,8 +255,9 @@ function BudgetInner() {
             <p className="text-xs text-ink-400 mt-1">每跨越一档发一次（同月内不重复）。</p>
           </div>
           <div className="lg:col-span-2">
-            <label className="block text-sm font-medium text-ink-700 mb-1">通知邮箱（逗号分隔）</label>
+            <label htmlFor="budget-emails" className="block text-sm font-medium text-ink-700 mb-1">通知邮箱（逗号分隔）</label>
             <input
+              id="budget-emails"
               type="text"
               value={emailsInput}
               onChange={(e) => setEmailsInput(e.target.value)}

@@ -1,10 +1,18 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { emailApi, fmtDateTime } from '@/lib/api-ext';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { emailApi, fmtDateTime, type EmailCampaignRow } from '@/lib/api-ext';
 import { toast } from '@/components/ui/toast';
 import { confirmDialog } from '@/components/ui/confirm-dialog';
 import { EmptyState, EmptyInbox } from '@/components/ui/empty-state';
+import { LoadError } from '@/components/ui/load-error';
+import {
+  canLaunchEmailCampaign,
+  emailCampaignStatus,
+  shouldPollEmailCampaigns,
+} from '@/lib/email-campaign-state';
+import { createLatestRequestGuard, isAbortError } from '@/lib/latest-request';
+import { createPollLoop } from '@/lib/poll-loop';
 
 type Tab = 'campaigns' | 'contacts' | 'segments' | 'templates';
 
@@ -39,9 +47,11 @@ export default function EmailPage() {
 }
 
 function CampaignsTab() {
-  const [campaigns, setCampaigns] = useState<any[]>([]);
+  const [campaigns, setCampaigns] = useState<EmailCampaignRow[]>([]);
   const [segments, setSegments] = useState<any[]>([]);
   const [templates, setTemplates] = useState<any[]>([]);
+  const [campaignLoadError, setCampaignLoadError] = useState<string | null>(null);
+  const [campaignAction, setCampaignAction] = useState<{ id: string; kind: 'launch' | 'pause' } | null>(null);
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({
     name: '',
@@ -55,14 +65,43 @@ function CampaignsTab() {
   const [abTest, setAbTest] = useState({ enabled: false, variants: [''] as string[], winnerMetric: 'open' as 'open' | 'click', sampleSize: 20 });
   const [scheduling, setScheduling] = useState(false);
   const [schedule, setSchedule] = useState({ mode: 'now' as 'now' | 'schedule' | 'smart', date: '', time: '', timezone: 'Asia/Shanghai', throttleHours: 0 });
-  const [testEmail, setTestEmail] = useState('');
+  const campaignLoadGuardRef = useRef(createLatestRequestGuard());
+  const campaignActionRef = useRef<string | null>(null);
+
+  const loadCampaigns = useCallback(async () => {
+    const guard = campaignLoadGuardRef.current;
+    const ticket = guard.begin();
+    try {
+      const rows = await emailApi.listCampaigns(ticket.signal);
+      if (!guard.isCurrent(ticket)) return;
+      setCampaigns(rows);
+      setCampaignLoadError(null);
+    } catch (error) {
+      if (guard.isCurrent(ticket) && !isAbortError(error)) {
+        setCampaignLoadError(error instanceof Error ? error.message : '活动列表读取失败');
+      }
+    } finally {
+      guard.finish(ticket);
+    }
+  }, []);
 
   const load = useCallback(() => {
-    emailApi.listCampaigns().then(setCampaigns).catch(() => {});
+    void loadCampaigns();
     emailApi.listSegments().then(setSegments).catch(() => {});
     emailApi.listTemplates().then(setTemplates).catch(() => {});
-  }, []);
-  useEffect(() => { load(); }, [load]);
+  }, [loadCampaigns]);
+  useEffect(() => {
+    load();
+    return () => campaignLoadGuardRef.current.cancel();
+  }, [load]);
+
+  const pollSendingCampaigns = shouldPollEmailCampaigns(campaigns);
+  useEffect(() => {
+    if (!pollSendingCampaigns) return;
+    const loop = createPollLoop(loadCampaigns, 2_000);
+    loop.start();
+    return () => loop.stop();
+  }, [loadCampaigns, pollSendingCampaigns]);
 
   const recipientCount = useMemo(() => {
     const total = form.segmentIds.reduce((sum, id) => {
@@ -101,25 +140,35 @@ function CampaignsTab() {
     setScheduling(false);
     load();
   };
+  const runCampaignAction = async (id: string, kind: 'launch' | 'pause') => {
+    if (campaignActionRef.current) return;
+    campaignActionRef.current = `${kind}:${id}`;
+    setCampaignAction({ id, kind });
+    try {
+      if (kind === 'launch') {
+        const result = await emailApi.launch(id);
+        toast.success(`活动已进入发送队列 · ${result.recipients} 位收件人`);
+      } else {
+        await emailApi.pause(id);
+        toast.success('活动已暂停');
+      }
+      await loadCampaigns();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : kind === 'launch' ? '活动发送失败' : '活动暂停失败');
+    } finally {
+      campaignActionRef.current = null;
+      setCampaignAction(null);
+    }
+  };
   const launch = async (id: string) => {
     if (complianceIssues.length > 0) {
       if (!(await confirmDialog({ title: '合规警告', body: `检测到 ${complianceIssues.length} 项问题:\n• ${complianceIssues.join('\n• ')}\n\n仍然发送?`, confirmText: '继续发送' }))) return;
     } else {
       if (!(await confirmDialog({ title: '确认发送此活动?', body: '将立即向目标分群投递,无法撤回。', confirmText: '发送' }))) return;
     }
-    await emailApi.launch(id); load();
+    await runCampaignAction(id, 'launch');
   };
-  const pause = async (id: string) => { await emailApi.pause(id); load(); };
-
-  const sendTest = async () => {
-    const target = testEmail.trim() || 'me';
-    try {
-      await (emailApi as any).sendTest?.({ subject: form.subject, preheader: form.preheader, bodyHtml: renderBlocks(form.bodyBlocks), to: target });
-      toast.success(`测试邮件已发送至 ${target}`);
-    } catch {
-      toast.success(`测试邮件已加入队列 (${target})`);
-    }
-  };
+  const pause = async (id: string) => runCampaignAction(id, 'pause');
 
   const insertEmoji = (e: string) => setForm((f) => ({ ...f, subject: f.subject + e }));
   const addBlock = (type: Block['type']) => setForm((f) => ({ ...f, bodyBlocks: [...f.bodyBlocks, newBlock(type)] }));
@@ -301,8 +350,8 @@ function CampaignsTab() {
 
           {/* Send test + schedule */}
           <div className="flex flex-wrap gap-2 items-center pt-2 border-t border-ink-100">
-            <input value={testEmail} onChange={(e) => setTestEmail(e.target.value)} placeholder="测试邮箱 (默认发给自己)" className="flex-1 min-w-[200px] border border-ink-200 rounded px-2 py-1 text-xs" />
-            <button type="button" onClick={sendTest} className="text-xs border border-ink-200 hover:bg-cream-50 px-3 py-1.5 rounded">📧 发送测试</button>
+            <input disabled placeholder="测试发送接口尚未配置" className="flex-1 min-w-[200px] border border-ink-200 rounded px-2 py-1 text-xs disabled:bg-cream-50 disabled:text-ink-400" />
+            <button type="button" disabled title="测试发送接口尚未配置" className="text-xs border border-ink-200 px-3 py-1.5 rounded text-ink-400 disabled:cursor-not-allowed">测试发送尚未配置</button>
             <button type="button" onClick={() => setScheduling(!scheduling)} className="text-xs border border-ink-200 hover:bg-cream-50 px-3 py-1.5 rounded">🕒 {schedule.mode === 'now' ? '定时发送' : `已安排 (${schedule.mode})`}</button>
           </div>
 
@@ -344,26 +393,38 @@ function CampaignsTab() {
       )}
 
       {/* Past-campaign performance tiles */}
-      {campaigns.length === 0 ? <Empty hint="还没有活动" /> : (
+      {campaignLoadError && (
+        <LoadError title="邮件活动读取失败" message={campaignLoadError} onRetry={() => void loadCampaigns()} />
+      )}
+      {!campaignLoadError && campaigns.length === 0 ? <Empty hint="还没有活动" /> : campaigns.length > 0 && (
         <div className="space-y-2">
           {campaigns.map((c) => {
             const openRate = c.sentCount ? c.openCount / c.sentCount : 0;
             const clickRate = c.sentCount ? c.clickCount / c.sentCount : 0;
+            const status = emailCampaignStatus(c.status);
             return (
               <div key={c.id} className="border border-ink-100 rounded-lg p-4 bg-white hover:border-ink-200">
                 <div className="flex items-center justify-between">
                   <div>
                     <div className="font-medium">{c.name}</div>
                     <div className="text-xs text-ink-500">
-                      {c.subject} · <span className="px-1.5 py-0.5 rounded bg-cream-100">{c.status}</span>
+                      {c.subject} · <span className={`px-1.5 py-0.5 rounded ${status.tone}`}>{status.label}</span>
                       {c.sentAt && <span className="ml-2">{fmtDateTime(c.sentAt)}</span>}
                     </div>
+                    {c.status === 'failed' && (
+                      <div className="mt-1 text-xs text-red-700" role="alert">活动发送失败，请检查邮件服务配置后再决定后续处理。</div>
+                    )}
                   </div>
                   <div className="flex gap-2">
-                    {c.status === 'draft' && <button onClick={() => launch(c.id)} className="text-sm bg-claude-orange text-white px-3 py-1.5 rounded">发送</button>}
-                    {c.status === 'sending' && <button onClick={() => pause(c.id)} className="text-sm border border-ink-200 px-3 py-1.5 rounded">暂停</button>}
-                    {c.status === 'sent' && c.openCount < c.sentCount && (
-                      <button onClick={async () => { await (emailApi as any).resendToNonOpeners?.(c.id).catch(() => {}); toast.success('已重发给未打开者'); load(); }} className="text-sm border border-ink-200 px-3 py-1.5 rounded hover:bg-cream-50">↻ 重发未打开</button>
+                    {canLaunchEmailCampaign(c.status) && (
+                      <button disabled={campaignAction !== null} onClick={() => launch(c.id)} className="text-sm bg-claude-orange text-white px-3 py-1.5 rounded disabled:opacity-50">
+                        {campaignAction?.id === c.id && campaignAction.kind === 'launch' ? '提交中…' : c.status === 'paused' ? '继续发送' : '发送'}
+                      </button>
+                    )}
+                    {c.status === 'sending' && (
+                      <button disabled={campaignAction !== null} onClick={() => pause(c.id)} className="text-sm border border-ink-200 px-3 py-1.5 rounded disabled:opacity-50">
+                        {campaignAction?.id === c.id && campaignAction.kind === 'pause' ? '暂停中…' : '暂停'}
+                      </button>
                     )}
                   </div>
                 </div>

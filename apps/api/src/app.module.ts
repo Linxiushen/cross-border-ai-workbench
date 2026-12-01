@@ -15,6 +15,7 @@ import { AssetModule } from './modules/asset/asset.module';
 import { MCPModule } from './mcp/mcp.module';
 import { McpServerModule } from './mcp/mcp-server.module';
 import { AgentModule } from './modules/agent/agent.module';
+import { WorkstationAppsModule } from './modules/workstation-apps/workstation-apps.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { MetricsModule } from './modules/metrics/metrics.module';
 import { MemoryModule } from './modules/memory/memory.module';
@@ -81,6 +82,8 @@ import { HelpCenterModule } from './modules/help-center/help-center.module';
 import { StatusModule } from './modules/status/status.module';
 import { ApprovalModule } from './modules/approval/approval.module';
 import { ByokModule } from './modules/byok/byok.module';
+import { ModelGatewayModule } from './modules/model-gateway/model-gateway.module';
+import { InformationModule } from './modules/information/information.module';
 import { BudgetModule } from './modules/budget/budget.module';
 import { A2aModule } from './modules/a2a/a2a.module';
 import { IdempotencyModule } from './common/idempotency/idempotency.module';
@@ -93,7 +96,7 @@ import { env } from './common/env';
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
+    ConfigModule.forRoot({ isGlobal: true, envFilePath: ['.env', '.env.gateway'] }),
     PinoLoggerModule,
     ScheduleModule.forRoot(),
     ThrottlerModule.forRootAsync({
@@ -113,6 +116,7 @@ import { env } from './common/env';
     MCPModule,
     McpServerModule,
     AgentModule,
+    WorkstationAppsModule,
     AuditModule,
     MetricsModule,
     MemoryModule,
@@ -179,6 +183,8 @@ import { env } from './common/env';
     StatusModule,
     ApprovalModule,
     ByokModule,
+    ModelGatewayModule,
+    InformationModule,
     BudgetModule,
     A2aModule,
     IdempotencyModule,

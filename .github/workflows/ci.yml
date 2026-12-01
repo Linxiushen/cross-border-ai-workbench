@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   NODE_VERSION: "22"
   PNPM_VERSION: "9.12.0"
@@ -16,6 +20,7 @@ env:
 jobs:
   typecheck:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -36,6 +41,11 @@ jobs:
         run: |
           pnpm --filter @neptune-ai/sdk build
           pnpm --filter @neptune-ai/cli build
+          pnpm --filter @neptune-ai/cli exec node dist/index.js help
+      - name: Check browser extension types and bundle
+        run: |
+          pnpm --filter @linkfox/extension exec tsc --noEmit
+          pnpm --filter @linkfox/extension build
       - name: Check mobile dependencies and types
         run: |
           pnpm --filter @neptune-ai/mobile exec expo install --check
@@ -43,6 +53,7 @@ jobs:
 
   unit-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16-alpine
@@ -62,10 +73,12 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 5
     env:
       DATABASE_URL: postgresql://neptune:ci_pwd@localhost:5432/neptune_test
+      TEST_DATABASE_URL: postgresql://neptune:ci_pwd@localhost:5432/neptune_test
       REDIS_URL: redis://localhost:6379
       JWT_SECRET: ci_jwt_secret_minimum_sixteen_chars
       S3_ENDPOINT: http://localhost:9000
       S3_BUCKET: ci
+      S3_FORCE_PATH_STYLE: "true"
       S3_ACCESS_KEY: ci
       S3_SECRET_KEY: ci_pwd
     steps:
@@ -82,10 +95,21 @@ jobs:
       - name: Check migration/schema drift
         run: pnpm --filter @linkfox/api exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
       - run: pnpm --filter @linkfox/api test
+      - name: Check the standalone Agent Harness package
+        run: pnpm --filter @neptune-ai/agent-harness test
+      - name: Verify infrastructure diagnostics and startup
+        run: pnpm test:infra
+      - name: Verify browser stream and persistence contracts
+        run: pnpm test:web:contracts
+      - name: Verify Agent leases against PostgreSQL
+        env:
+          AGENT_RUN_DATABASE_TESTS: "true"
+        run: pnpm --filter @linkfox/api exec vitest run src/modules/agent/runtime/agent-run-lease.service.spec.ts
 
   e2e:
     needs: unit-tests
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:16-alpine
@@ -109,6 +133,7 @@ jobs:
       JWT_SECRET: ci_jwt_secret_minimum_sixteen_chars
       S3_ENDPOINT: http://localhost:9000
       S3_BUCKET: neptune-assets
+      S3_FORCE_PATH_STYLE: "true"
       S3_ACCESS_KEY: ci-user
       S3_SECRET_KEY: ci-test-password
       NEXT_PUBLIC_API_URL: http://localhost:3001
@@ -151,21 +176,35 @@ jobs:
               .catch((error) => { console.error(error); process.exitCode = 1; });
           '
       - run: pnpm --filter @linkfox/api build
+      - name: Verify queue, campaigns, knowledge and signed storage against isolated services
+        run: node ops/workstation/verify-engineering-local.mjs --run --build=apps/api/dist
       - run: pnpm --filter @linkfox/web build
+      - name: Check route bundle budgets
+        run: pnpm --filter @linkfox/web check:budget:report
+      - name: Save route bundle budget report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-bundle-budget
+          path: apps/web/.next/bundle-budget.json
+          if-no-files-found: ignore
+          retention-days: 14
       - run: pnpm --filter @linkfox/e2e install:browsers
 
       - name: Start API
         env:
           NODE_ENV: test
           RATE_LIMIT_MAX: "1000"
+          AGENT_RUNTIME: mock
+          IMAGE_PROVIDER: mock
         run: pnpm --filter @linkfox/api start &
       - name: Start Web
         run: pnpm --filter @linkfox/web start &
       - name: Wait for services
         run: |
           for i in {1..30}; do
-            if curl -fsS http://localhost:3001/api/v1/health/live > /dev/null && \
-               curl -fsS http://localhost:3000 > /dev/null; then exit 0; fi
+            if node ops/http-healthcheck.mjs ready && \
+               node ops/http-healthcheck.mjs http http://localhost:3000/login; then exit 0; fi
             sleep 2
           done
           exit 1
@@ -177,6 +216,9 @@ jobs:
             --data '{"email":"admin@neptune.local","password":"AdminNeptune2026!"}' > /dev/null
 
       - name: Run Playwright
+        env:
+          # Only this isolated CI API uses mock model/image providers.
+          E2E_ALLOW_MODEL_GENERATION: "1"
         run: pnpm --filter @linkfox/e2e test
       - uses: actions/upload-artifact@v7
         if: failure()

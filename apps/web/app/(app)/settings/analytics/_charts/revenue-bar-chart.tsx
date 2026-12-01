@@ -26,17 +26,18 @@ export function RevenueBarChart({ data }: { data: RevenueDatum[] }) {
   return (
     <ResponsiveContainer width="100%" height={240}>
       <BarChart data={data}>
-        <CartesianGrid stroke="#EDE9DF" strokeDasharray="3 3" />
-        <XAxis dataKey="day" stroke="#8A857F" fontSize={11} />
-        <YAxis stroke="#8A857F" fontSize={11} />
+        <CartesianGrid stroke="rgb(var(--border))" strokeDasharray="3 3" />
+        <XAxis dataKey="day" stroke="rgb(var(--fg-muted))" fontSize={11} />
+        <YAxis stroke="rgb(var(--fg-muted))" fontSize={11} />
         <Tooltip
           contentStyle={{
-            background: '#FAF9F5',
-            border: '1px solid #E5E0D5',
+            background: 'rgb(var(--bg-elev))',
+            color: 'rgb(var(--fg))',
+            border: '1px solid rgb(var(--border))',
             borderRadius: 8,
           }}
         />
-        <Bar dataKey="revenue" fill="#1F1E1D" name="收入 ($)" />
+        <Bar dataKey="revenue" fill="var(--chart-1)" name="收入 ($)" />
       </BarChart>
     </ResponsiveContainer>
   );

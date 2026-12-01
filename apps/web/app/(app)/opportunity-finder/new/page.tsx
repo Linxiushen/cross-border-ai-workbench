@@ -142,7 +142,7 @@ function NewScanInner() {
         <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
           New Scan
         </div>
-        <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">新建选品扫描</h1>
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">新建选品扫描</h1>
         <p className="text-ink-500 mt-2 text-sm leading-relaxed">
           四步完成 · AI 会自动聚类 niche 并打分 · 全过程异步,可随时查看进度
         </p>
@@ -319,6 +319,7 @@ function Step1({
           <input
             type="text"
             placeholder='e.g. "yoga mat"'
+            aria-label="种子关键词"
             value={seedQuery}
             onChange={(e) => setSeedQuery(e.target.value)}
             className="w-full px-3 py-2.5 bg-cream-50 border border-cream-400 rounded-lg text-sm text-ink-800 placeholder:text-ink-400 focus:outline-none focus:bg-white focus:shadow-ringClaude"

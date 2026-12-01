@@ -175,7 +175,7 @@ function QuotaAdminInner() {
       <main className="px-6 sm:px-10 py-12 max-w-6xl mx-auto">
         <div className="bg-white border border-cream-400 rounded-2xl p-10 text-center">
           <div className="text-4xl mb-3" aria-hidden>⊘</div>
-          <h1 className="font-serif text-xl text-ink-900 mb-2">仅限管理员</h1>
+          <h1 className="font-sans text-xl text-ink-900 mb-2 font-semibold">仅限管理员</h1>
           <p className="text-sm text-ink-500">
             你的账号不在 <code className="text-[11px] bg-cream-100 px-1 rounded">ADMIN_EMAILS</code> 白名单中。
           </p>
@@ -190,7 +190,7 @@ function QuotaAdminInner() {
         <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
           Admin · Quotas
         </div>
-        <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">租户工具限额</h1>
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">租户工具限额</h1>
         <p className="text-ink-500 mt-2 text-sm leading-relaxed">
           为每个 MCP 工具或 Agent 端点配置 <code className="text-[11px] bg-cream-100 px-1 rounded">每窗口最大调用次数</code>。
           策略不存在 = 不限制；超额自动 429。

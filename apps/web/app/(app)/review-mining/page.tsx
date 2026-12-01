@@ -235,7 +235,7 @@ function ReviewMiningInner() {
         <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
           Review Mining · VOC
         </div>
-        <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">评论挖掘</h1>
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">评论挖掘</h1>
         <p className="text-ink-500 mt-2 text-sm leading-relaxed">
           自动抓取评论 → 情感打分 → 主题聚类 → 痛点抽取,一键推送到 Listing Studio。
         </p>
@@ -246,11 +246,12 @@ function ReviewMiningInner() {
       <div className="mb-6 bg-white border border-cream-400 rounded-2xl p-5">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
           <div className="md:col-span-5">
-            <label className="block text-[11px] uppercase tracking-eyebrow font-medium text-ink-500 mb-1">
+            <label htmlFor="review-asin" className="block text-[11px] uppercase tracking-eyebrow font-medium text-ink-500 mb-1">
               ASIN
             </label>
             <input
               type="text"
+              id="review-asin"
               value={asin}
               onChange={(e) => setAsin(e.target.value.toUpperCase())}
               placeholder="B0CXYZ1234"
@@ -258,10 +259,11 @@ function ReviewMiningInner() {
             />
           </div>
           <div className="md:col-span-3">
-            <label className="block text-[11px] uppercase tracking-eyebrow font-medium text-ink-500 mb-1">
+            <label htmlFor="review-marketplace" className="block text-[11px] uppercase tracking-eyebrow font-medium text-ink-500 mb-1">
               市场
             </label>
             <select
+              id="review-marketplace"
               value={marketplace}
               onChange={(e) => setMarketplace(e.target.value as any)}
               className="w-full px-3 py-2 bg-white border border-cream-400 rounded-lg text-sm text-ink-800 focus:outline-none focus:border-claude-400 focus:shadow-ringClaude"

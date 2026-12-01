@@ -46,10 +46,9 @@ describe('AmazonAdapter', () => {
     expect(payload.attributes.bullet_point).toHaveLength(5);
     expect(payload.attributes.list_price[0].value.Amount).toBe(49.99);
   });
-  it('publish 返回 ASIN', async () => {
-    const r = await a.publish(a.transform(base), {});
-    expect(r.externalId).toMatch(/^B0/);
-    expect(r.externalUrl).toContain('amazon.com');
+  it('真实发布未实现时拒绝，不生成 ASIN', async () => {
+    expect(a.capability().publishingAvailable).toBe(false);
+    await expect(a.publish(a.transform(base), {})).rejects.toThrow('真实店铺发布尚未实现');
   });
 });
 
@@ -73,9 +72,8 @@ describe('ShopifyAdapter', () => {
     expect(p.product.body_html).toContain('&lt;');
     expect(p.product.body_html).toContain('&amp;');
   });
-  it('publish 返回 shopify id', async () => {
-    const r = await s.publish(s.transform(base), { shop: 'myshop' });
-    expect(r.externalUrl).toContain('myshop.myshopify.com');
+  it('真实发布未实现时拒绝，不生成 Shopify id', async () => {
+    await expect(s.publish(s.transform(base), { shop: 'myshop' })).rejects.toThrow('真实店铺发布尚未实现');
   });
 });
 
@@ -105,8 +103,7 @@ describe('TikTokAdapter', () => {
     const attrs = p.skus[0].sales_attributes;
     expect(attrs.some((a: any) => a.attribute_id === 'color')).toBe(true);
   });
-  it('publish 返回 tiktok id', async () => {
-    const r = await t.publish(t.transform(base), {});
-    expect(r.externalUrl).toContain('tiktok.com');
+  it('真实发布未实现时拒绝，不生成 TikTok id', async () => {
+    await expect(t.publish(t.transform(base), {})).rejects.toThrow('真实店铺发布尚未实现');
   });
 });

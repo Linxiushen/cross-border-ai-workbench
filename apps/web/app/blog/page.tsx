@@ -2,6 +2,7 @@ import Link from 'next/link';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Metadata } from 'next';
+import { ResourceHeader } from '@/components/marketing-chrome';
 
 export const metadata: Metadata = {
   title: 'Neptune.AI 博客 — 跨境电商 AI 洞察',
@@ -55,29 +56,21 @@ function parseFrontmatter(raw: string): Omit<PostMeta, 'slug'> {
 export default function BlogIndex() {
   const posts = loadPosts();
   return (
-    <main className="min-h-screen">
-      <nav className="border-b border-cream-400/60">
-        <div className="max-w-4xl mx-auto px-6 py-5 flex items-center justify-between">
-          <Link href="/" className="font-serif text-xl">Neptune.AI</Link>
-          <div className="flex gap-2 text-sm">
-            <Link href="/login" className="px-4 py-2 text-ink-700">登录</Link>
-            <Link href="/register" className="px-4 py-2 bg-claude-500 text-white rounded-md">免费注册</Link>
-          </div>
-        </div>
-      </nav>
+    <main className="min-h-screen bg-cream-200">
+      <ResourceHeader active="blog" />
       <article className="max-w-3xl mx-auto px-6 py-16">
-        <h1 className="font-serif text-4xl text-ink-900 mb-2">博客</h1>
+        <h1 className="text-4xl font-semibold tracking-tight text-ink-900 mb-2">博客</h1>
         <p className="text-ink-500 mb-12">跨境电商 · AI · 工程化实战</p>
         <div className="space-y-8">
           {posts.length === 0 && <div className="text-ink-400">暂无文章</div>}
           {posts.map((p) => (
-            <Link key={p.slug} href={`/blog/${p.slug}`} className="block group">
+            <Link key={p.slug} href={`/blog/${p.slug}`} className="material-card block group rounded-[24px] bg-white p-6 transition-shadow hover:shadow-lift">
               <div className="text-xs text-ink-400">{p.date} · {p.author}</div>
-              <h2 className="font-serif text-2xl text-ink-900 mt-1 group-hover:text-claude-600">{p.title}</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-ink-900 mt-2 group-hover:text-ink-600">{p.title}</h2>
               <p className="text-ink-600 mt-2">{p.summary}</p>
               <div className="flex gap-2 mt-3">
                 {p.tags?.map?.((t) => (
-                  <span key={t} className="text-[11px] px-2 py-0.5 bg-cream-200 text-ink-600 rounded">{t}</span>
+                  <span key={t} className="tone-lavender text-[11px] px-2.5 py-1 text-ink-600 rounded-full">{t}</span>
                 ))}
               </div>
             </Link>

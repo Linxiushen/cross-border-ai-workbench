@@ -5,6 +5,7 @@ import { JobQueueService } from '../queue/job-queue.service';
 import { AlertService } from '../alert/alert.service';
 import { env } from '../../common/env';
 import { assertPublicHttpUrl } from '../../common/ssrf-guard';
+import { WebhookHttpService } from './webhook-http.service';
 
 const QUEUE_NAME = 'webhook-delivery';
 const TIMEOUT_MS = 5000;
@@ -44,6 +45,7 @@ export class WebhookService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly queue: JobQueueService,
+    private readonly http: WebhookHttpService,
     @Optional() private readonly alerts?: AlertService,
   ) {}
 
@@ -204,30 +206,25 @@ export class WebhookService implements OnModuleInit {
     const bodyStr = JSON.stringify(payload.body);
     const signature = `t=${ts},v1=${createHmac('sha256', sub.secret).update(`${ts}.${bodyStr}`).digest('hex')}`;
 
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
     let status = 0;
     let responseBody = '';
     try {
       // Re-validate at delivery time too — defends rows created before this guard
       // and defeats edit-after-create; a blocked URL fails delivery, never fetches.
       assertPublicHttpUrl(sub.url, 'subscription url');
-      const res = await fetch(sub.url, {
-        method: 'POST',
-        headers: {
+      const res = await this.http.post(sub.url, {
           'Content-Type': 'application/json',
           'User-Agent': 'Neptune-Webhook/1.0',
           'X-Neptune-Event': payload.eventType,
           'X-Neptune-Delivery': payload.deliveryId,
           'X-Neptune-Signature': signature,
-        },
-        body: bodyStr,
-        signal: ctrl.signal,
-      });
+      }, bodyStr, TIMEOUT_MS);
       status = res.status;
-      responseBody = (await res.text()).slice(0, 4000);
-    } finally {
-      clearTimeout(timer);
+      responseBody = res.body;
+    } catch {
+      // Persist a failed attempt for network/SSRF failures as well; queued rows
+      // must not remain misleadingly "dispatched" until all retries are dead.
+      responseBody = 'Webhook request failed';
     }
 
     const ok = status >= 200 && status < 300;
@@ -248,15 +245,15 @@ export class WebhookService implements OnModuleInit {
         data: { failureCount: 0, lastSuccessAt: new Date() },
       });
     } else {
-      const newFail = sub.failureCount + 1;
-      await this.prisma.webhookSubscription.update({
+      const updated = await this.prisma.webhookSubscription.update({
         where: { id: sub.id },
         data: {
-          failureCount: newFail,
+          failureCount: { increment: 1 },
           lastFailureAt: new Date(),
-          status: newFail >= 50 ? 'failed' : sub.status,
         },
       });
+      const newFail = updated.failureCount;
+      if (newFail >= 50) await this.prisma.webhookSubscription.updateMany({ where: { id: sub.id, status: 'active', failureCount: { gte: 50 } }, data: { status: 'failed' } });
 
       // 告警: (1) 单条 delivery 达到 max attempts; (2) sub 因为 50 连击被自动 paused
       const reachedMax = job.attempts >= MAX_ATTEMPTS;
@@ -289,7 +286,7 @@ export class WebhookService implements OnModuleInit {
         });
       }
       // Throw → job_queue 走指数退避 retry
-      throw new Error(`webhook returned ${status}: ${responseBody.slice(0, 200)}`);
+      throw new Error(`Webhook delivery failed (HTTP ${status})`);
     }
   }
 

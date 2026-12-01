@@ -4,7 +4,7 @@
  * - 在搜索结果页 (s?) 给每个关键词显示热度徽章（mock）
  */
 
-declare const chrome: any;
+export {};
 
 interface AsinInfo {
   asin: string | null;

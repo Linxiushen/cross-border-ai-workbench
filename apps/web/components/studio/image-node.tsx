@@ -34,6 +34,7 @@ export interface ImageNodeData extends Record<string, unknown> {
   ownSource?: { assetId: string; cdnUrl: string; mimeType: string; name: string };
   /** 运行时状态(由父组件维护) */
   runtime?: NodeRuntime;
+  runDisabledReason?: string;
   /** 是否被父组件标记为"需要源"(由 featureMeta.acceptsSource 传入) */
   acceptsSource: boolean;
   /** 是否被某个 edge 作为 target(即有上游连入) */
@@ -46,11 +47,11 @@ export interface ImageNodeData extends Record<string, unknown> {
   onPreview?: (url: string) => void;
 }
 
-const CATEGORY_TONE: Record<ImageNodeData['category'], { dot: string; chip: string; chipLabel: string }> = {
-  product:  { dot: '#CC785C', chip: 'bg-claude-50 text-claude-700 border-claude-200',   chipLabel: '商品' },
-  model:    { dot: '#7c3aed', chip: 'bg-cream-200 text-ink-600 border-cream-400',        chipLabel: '模特' },
-  video:    { dot: '#d97706', chip: 'bg-amber-50 text-amber-700 border-amber-200',       chipLabel: '视频' },
-  creative: { dot: '#0d9488', chip: 'bg-emerald-50 text-emerald-700 border-emerald-200', chipLabel: '创意' },
+const CATEGORY_TONE: Record<ImageNodeData['category'], { dot: string; chip: string; chipLabel: string; surface: string }> = {
+  product:  { dot: '#438b73', chip: 'bg-white/65 text-ink-700 border-white/70', chipLabel: '商品', surface: 'tone-mint' },
+  model:    { dot: '#8a79b8', chip: 'bg-white/65 text-ink-700 border-white/70', chipLabel: '模特', surface: 'tone-lavender' },
+  video:    { dot: '#ad9049', chip: 'bg-white/65 text-ink-700 border-white/70', chipLabel: '视频', surface: 'tone-butter' },
+  creative: { dot: '#ba826c', chip: 'bg-white/65 text-ink-700 border-white/70', chipLabel: '创意', surface: 'tone-peach' },
 };
 
 const STATUS_META: Record<NodeRuntimeStatus, { bg: string; text: string; label: string; pulse?: boolean }> = {
@@ -73,7 +74,7 @@ export function ImageNode({ data, selected }: NodeProps) {
 
   return (
     <div
-      className={`rounded-xl border bg-white shadow-soft transition-all duration-150 w-[260px] overflow-hidden
+      className={`material-card w-[280px] rounded-[22px] border transition-all duration-150
                   ${selected ? 'border-claude-500 ring-2 ring-claude-200' : 'border-cream-400 hover:border-claude-300'}`}
     >
       {/* 左:source handle */}
@@ -92,7 +93,7 @@ export function ImageNode({ data, selected }: NodeProps) {
       />
 
       {/* 头部 */}
-      <div className="flex items-center justify-between px-3 py-2 border-b border-cream-400/60 bg-cream-50/40">
+      <div className={`flex items-center justify-between rounded-t-[21px] px-4 py-3 ${tone.surface}`}>
         <div className="flex items-center gap-1.5 min-w-0">
           <span aria-hidden className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: tone.dot }} />
           <div className="font-medium text-[12px] text-ink-900 truncate">{d.featureLabel}</div>
@@ -115,7 +116,7 @@ export function ImageNode({ data, selected }: NodeProps) {
       </div>
 
       {/* body */}
-      <div className="p-3 space-y-2.5">
+      <div className="space-y-3 p-4">
         {/* source slot */}
         {d.acceptsSource && (
           <div>
@@ -163,7 +164,7 @@ export function ImageNode({ data, selected }: NodeProps) {
             onClick={(e) => e.stopPropagation()}
             rows={2}
             placeholder="例如:北欧客厅,午后阳光..."
-            className="w-full px-2 py-1.5 text-[11px] bg-cream-50 border border-cream-400 rounded
+            className="material-inset w-full px-3 py-2 text-xs border border-transparent rounded-xl
                        focus:outline-none focus:border-claude-500 focus:bg-white
                        placeholder-ink-400 transition-all resize-none nodrag"
           />
@@ -189,8 +190,9 @@ export function ImageNode({ data, selected }: NodeProps) {
         <div className="flex items-center justify-between gap-2 pt-1 border-t border-cream-400/50">
           <button
             onClick={(e) => { e.stopPropagation(); d.onRun?.(); }}
-            disabled={status === 'queued' || status === 'running'}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium text-cream-50
+            disabled={!!d.runDisabledReason || status === 'queued' || status === 'running'}
+            title={d.runDisabledReason}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-medium text-cream-50
                        bg-ink-900 hover:bg-ink-800 disabled:bg-ink-300 disabled:cursor-not-allowed
                        transition-colors nodrag"
           >

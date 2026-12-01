@@ -1,7 +1,9 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { getToken } from '@/lib/api';
+import { getToken, request } from '@/lib/api';
+import { createLatestRequestGuard, isAbortError } from '@/lib/latest-request';
+import { LoadError } from '@/components/ui/load-error';
 import { toast } from '@/components/ui/toast';
 
 /* ────────────────────────────────────────────────────────────────────────
@@ -80,22 +82,32 @@ function makeHash(method: string, path: string): string {
   return `op-${method}-${safe}`;
 }
 
-async function fetchSpec(): Promise<OpenApiDoc> {
+function parseSpec(value: unknown): OpenApiDoc {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('OpenAPI 响应格式无效');
+  }
+  return value as OpenApiDoc;
+}
+
+async function fetchSpec(signal: AbortSignal): Promise<OpenApiDoc> {
   const token = getToken();
   // 先尝试 admin 路径(带 token);失败则降级公共 /api/docs-json
   try {
     if (token) {
-      const r = await fetch('/api/v1/admin/api-docs-json', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (r.ok) return (await r.json()) as OpenApiDoc;
+      const doc = await request<OpenApiDoc>('/admin/api-docs-json', { cache: 'no-store', signal });
+      return parseSpec(doc);
     }
-  } catch { /* fall through */ }
+  } catch (error) {
+    if (isAbortError(error)) throw error;
+  }
   try {
-    const r = await fetch('/api/docs-json');
-    if (r.ok) return (await r.json()) as OpenApiDoc;
-  } catch { /* fall through */ }
-  return { openapi: '3.0.0', info: { title: 'API', version: '0.0.0' }, paths: {}, components: {}, tags: [] };
+    const response = await fetch('/api/docs-json', { cache: 'no-store', signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return parseSpec(await response.json());
+  } catch (error) {
+    if (isAbortError(error)) throw error;
+    throw new Error('OpenAPI 文档端点当前不可用');
+  }
 }
 
 export default function ApiDocsPage() {
@@ -109,18 +121,42 @@ export default function ApiDocsPage() {
 function Inner() {
   const [doc, setDoc] = useState<OpenApiDoc | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [methodFilter, setMethodFilter] = useState<Method | 'all'>('all');
   const [collapsedTags, setCollapsedTags] = useState<Record<string, boolean>>({});
   const containerRef = useRef<HTMLDivElement>(null);
+  const loadRequests = useRef(createLatestRequestGuard());
+
+  const load = useCallback(async (showSkeleton: boolean) => {
+    const ticket = loadRequests.current.begin();
+    setLoadError(null);
+    if (showSkeleton) setLoading(true);
+    else setRefreshing(true);
+    try {
+      const nextDoc = await fetchSpec(ticket.signal);
+      if (loadRequests.current.isCurrent(ticket)) setDoc(nextDoc);
+    } catch (error) {
+      if (loadRequests.current.isCurrent(ticket) && !isAbortError(error)) {
+        const message = error instanceof Error ? error.message : String(error);
+        setLoadError(message);
+        toast.error(`加载 OpenAPI 失败: ${message}`);
+      }
+    } finally {
+      if (loadRequests.current.isCurrent(ticket)) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+      loadRequests.current.finish(ticket);
+    }
+  }, []);
 
   useEffect(() => {
-    fetchSpec()
-      .then((d) => setDoc(d))
-      .catch(() => toast.error('加载 OpenAPI 失败'))
-      .finally(() => setLoading(false));
-  }, []);
+    void load(true);
+    return () => loadRequests.current.cancel();
+  }, [load]);
 
   /* ── normalize: paths × methods → flat ops ── */
   const operations = useMemo<NormalizedOperation[]>(() => {
@@ -204,7 +240,10 @@ function Inner() {
     const h = window.location.hash;
     if (h) {
       const el = document.getElementById(h.slice(1));
-      if (el) setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
+      if (el) {
+        const timer = setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
+        return () => clearTimeout(timer);
+      }
     }
   }, [doc]);
 
@@ -228,15 +267,28 @@ function Inner() {
     );
   }
 
+  if (!doc && loadError) {
+    return (
+      <main className="px-6 sm:px-10 py-12 max-w-4xl mx-auto">
+        <LoadError title="OpenAPI 文档加载失败" message={loadError} onRetry={() => void load(true)} />
+      </main>
+    );
+  }
+
   return (
-    <main ref={containerRef} className="px-6 sm:px-10 py-10 max-w-7xl mx-auto">
+    <main ref={containerRef} className="mx-auto w-full min-w-0 max-w-7xl px-4 py-6 sm:px-7 sm:py-7 xl:px-9 xl:py-8">
+      {loadError && (
+        <div className="mb-6">
+          <LoadError title="OpenAPI 文档刷新失败" message={loadError} onRetry={() => void load(false)} />
+        </div>
+      )}
       {/* Header */}
       <div className="mb-8 flex items-start justify-between gap-4 flex-wrap">
         <div>
           <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
             API Reference
           </div>
-          <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">
+          <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">
             {doc?.info?.title ?? 'API Reference'}
             <span className="ml-2 text-xs align-middle inline-flex items-center px-2 py-0.5 rounded-full bg-cream-200 text-ink-500 font-mono">
               v{doc?.info?.version ?? '0.0.0'}
@@ -258,12 +310,11 @@ function Inner() {
         </div>
         <div className="flex items-center gap-2">
           <button
-            onClick={() => {
-              fetchSpec().then(setDoc).catch(() => toast.error('刷新失败'));
-            }}
-            className="px-3 py-1.5 text-xs bg-white border border-cream-400 rounded-lg text-ink-600 hover:border-ink-300 hover:text-ink-900"
+            onClick={() => void load(false)}
+            disabled={refreshing}
+            className="px-3 py-1.5 text-xs bg-white border border-cream-400 rounded-lg text-ink-600 hover:border-ink-300 hover:text-ink-900 disabled:opacity-50"
           >
-            ↻ 刷新
+            {refreshing ? '刷新中…' : '↻ 刷新'}
           </button>
           <a
             href="/api/docs"
@@ -281,6 +332,7 @@ function Inner() {
         <div className="relative w-full lg:w-96">
           <input
             type="search"
+            aria-label="按路径、摘要或标签搜索 API"
             placeholder="按路径 / summary / tag 搜索..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}

@@ -32,7 +32,7 @@ export function SalesAreaChart({ data }: { data: SalesAreaDatum[] }) {
         <XAxis dataKey="day" tick={{ fontSize: 11 }} />
         <YAxis tickFormatter={(v) => `$${v}`} tick={{ fontSize: 11 }} />
         <Tooltip formatter={(v: any) => (typeof v === 'number' ? `$${v.toFixed(2)}` : v)} />
-        <Area type="monotone" dataKey="amount" stroke="#CC785C" fill="#CC785C" fillOpacity={0.4} />
+        <Area type="monotone" dataKey="amount" stroke="#9383BC" fill="#9383BC" fillOpacity={0.4} />
       </AreaChart>
     </ResponsiveContainer>
   );

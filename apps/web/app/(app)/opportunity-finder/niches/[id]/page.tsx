@@ -270,7 +270,7 @@ function NicheDetailReady({
           <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
             Niche · {scan.marketplace}
           </div>
-          <h1 className="font-serif text-3xl text-ink-900 tracking-tightish truncate">{niche.label}</h1>
+          <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish truncate font-semibold">{niche.label}</h1>
           {niche.rationale && (
             <p className="text-ink-500 mt-2 text-sm leading-relaxed max-w-2xl">
               {niche.rationale}
@@ -326,7 +326,7 @@ function NicheDetailReady({
               { key: 'seasonality', label: '季节', value: pctOf(niche.scoreSeasonality) },
               { key: 'barrier', label: '壁垒', value: pctOf(niche.scoreBarrier) },
             ]}
-            color="#CC785C"
+            color="#9383BC"
           />
           <div className="flex flex-col items-center justify-center bg-cream-50 border border-cream-200 rounded-2xl px-8 py-6 min-w-[180px]">
             <div className="text-[10px] uppercase tracking-eyebrow text-claude-orange font-medium mb-1">综合评分</div>

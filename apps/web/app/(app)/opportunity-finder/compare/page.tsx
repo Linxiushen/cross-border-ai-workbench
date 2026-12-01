@@ -24,7 +24,7 @@ import { ScoreRadar, type RadarSeries } from '@/components/opportunity-finder/sc
  *   - 若仍找不到，回退去 /scans/:scanId 全量获取。
  */
 
-const COMPARE_COLORS = ['#CC785C', '#0F766E', '#4F46E5']; // orange / teal / indigo
+const COMPARE_COLORS = ['#9383BC', '#0F766E', '#4F46E5']; // orange / teal / indigo
 const COMPARE_LABELS = ['A', 'B', 'C'];
 
 type Niche = {
@@ -193,7 +193,7 @@ function ComparePageInner() {
           Opportunity Finder · Compare
         </div>
         <div className="flex items-baseline justify-between gap-4 flex-wrap">
-          <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">
+          <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">
             Niche 对比
           </h1>
           <Link

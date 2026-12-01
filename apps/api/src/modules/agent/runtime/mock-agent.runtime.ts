@@ -1,9 +1,9 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
-import { Observable, Subject } from 'rxjs';
+import { Observable, Subscriber } from 'rxjs';
 import { randomUUID } from 'node:crypto';
 import { MCPRegistry } from '../../../mcp/mcp.registry';
 import { AgentEvent } from '../../../mcp/mcp.types';
-import { AgentRuntime, AgentTurnRequest } from './agent-runtime.interface';
+import { AgentRuntime, AgentTurnRequest, assertAgentRunActive } from './agent-runtime.interface';
 import { BillingService } from '../../billing/billing.service';
 
 // Mock runtime has no real LLM token usage, but we still want dev environments
@@ -56,8 +56,9 @@ export class MockAgentRuntime implements AgentRuntime {
   ) {}
 
   /** Best-effort flat charge so dev sessions hit the same billing surface as prod. */
-  private async chargeTurn(req: AgentTurnRequest, messageId: string, out: Subject<AgentEvent>) {
+  private async chargeTurn(req: AgentTurnRequest, messageId: string, out: Subscriber<AgentEvent>) {
     if (!this.billing) return;
+    await assertAgentRunActive(req);
     try {
       const result = await this.billing.chargeUsage({
         tenantId: req.tenantId,
@@ -79,17 +80,25 @@ export class MockAgentRuntime implements AgentRuntime {
   }
 
   converse(req: AgentTurnRequest): Observable<AgentEvent> {
-    const subject = new Subject<AgentEvent>();
-    this.run(req, subject).catch((err) => {
-      this.logger.error(`Agent error: ${err?.message}`, err?.stack);
-      subject.next({ type: 'message_complete', messageId: randomUUID(), stopReason: 'error' });
-      subject.next({ type: 'done', conversationId: req.conversationId });
-      subject.complete();
+    return new Observable((out) => {
+      const ctrl = new AbortController();
+      const abort = () => { ctrl.abort(req.signal?.reason); out.error(ctrl.signal.reason); };
+      req.signal?.addEventListener('abort', abort, { once: true });
+      if (req.signal?.aborted) abort();
+      else this.run({ ...req, signal: ctrl.signal }, out).catch((err) => {
+        if (ctrl.signal.aborted) return;
+        if (/^agent_run_(not_active|state_unavailable)$/.test(err?.message)) { out.error(err); return; }
+        this.logger.error(`Agent error: ${err?.message}`, err?.stack);
+        out.next({ type: 'message_complete', messageId: randomUUID(), stopReason: 'error' });
+        out.next({ type: 'done', conversationId: req.conversationId });
+        out.complete();
+      });
+      return () => { req.signal?.removeEventListener('abort', abort); ctrl.abort(); };
     });
-    return subject.asObservable();
   }
 
-  private async run(req: AgentTurnRequest, out: Subject<AgentEvent>) {
+  private async run(req: AgentTurnRequest, out: Subscriber<AgentEvent>) {
+    await assertAgentRunActive(req);
     const messageId = randomUUID();
     out.next({ type: 'message_start', messageId });
 
@@ -102,7 +111,7 @@ export class MockAgentRuntime implements AgentRuntime {
     await this.emitThinking(out, 'analyzing your request');
 
     // 自动注入 memory 上下文（recall preferences）
-    const memCtx = await this.recallMemoryContext(req.tenantId);
+    const memCtx = await this.recallMemoryContext(req);
     if (memCtx) await this.emitThinking(out, ` · recalled ${memCtx.count} memory items`);
 
     const plan = this.plan(text, hasImage, memCtx);
@@ -123,6 +132,7 @@ export class MockAgentRuntime implements AgentRuntime {
       type: 'plan',
       steps: plan.steps.map((s) => ({ id: s.id, tool: s.tool, dependsOn: s.dependsOn })),
     });
+    for (const step of plan.steps) out.next({ type: 'plan_step_status', stepId: step.id, status: 'pending' });
 
     // === Executor: 拓扑并行执行 (DAG) ===
     const stepResults = new Map<string, any>();           // stepId → output
@@ -146,6 +156,7 @@ export class MockAgentRuntime implements AgentRuntime {
       const results = await Promise.allSettled(
         wave.map(async (step) => {
           const toolUseId = randomUUID();
+          out.next({ type: 'plan_step_status', stepId: step.id, status: 'running', toolUseId });
           out.next({ type: 'tool_use_start', toolUseId, stepId: step.id, name: step.tool });
 
           // resolve inputs：把依赖步骤的 output 注入当前 input
@@ -154,26 +165,48 @@ export class MockAgentRuntime implements AgentRuntime {
 
           const t0 = Date.now();
           try {
-            const result = await this.registry.get(step.tool).execute(input, {
+            await assertAgentRunActive(req);
+            const tool = this.registry.get(step.tool);
+            if (tool.definition?.requiresApproval) throw new Error('该工具需要用户审批，请在真实 Agent 对话中运行');
+            const result = await tool.execute(input, {
               tenantId: req.tenantId,
               userId: req.userId,
               conversationId: req.conversationId,
+              agentRunId: req.agentRunId,
+              assertRunActive: req.assertRunActive,
+              signal: req.signal,
               emit: (e) => out.next(e),
             });
+            req.signal?.throwIfAborted();
+            // Some tools report an unavailable provider in a structured result.
+            // That is a failed step, even when their Promise resolved normally.
+            if (result.output?.error) throw new Error(String(result.output.error));
             out.next({
               type: 'tool_result',
               toolUseId,
               output: result.output,
               artifacts: result.artifacts,
+              provenance: result.provenance,
               durationMs: Date.now() - t0,
             });
+            out.next({ type: 'plan_step_status', stepId: step.id, status: 'done', toolUseId, durationMs: Date.now() - t0 });
             return { step, result };
           } catch (err: any) {
-            out.next({ type: 'tool_error', toolUseId, error: err.message });
-            throw new Error(`step ${step.id} (${step.tool}) failed: ${err.message}`);
+            req.signal?.throwIfAborted();
+            if (/^agent_run_(not_active|state_unavailable)$/.test(err?.message)) throw err;
+            const detail = /ANTHROPIC_API_KEY missing|LLM 未配置/.test(String(err?.message))
+              ? '文案模型未配置，请先连接可用模型后重试。'
+              : '工具执行失败，请检查该工具的连接配置后重试。';
+            out.next({ type: 'tool_error', toolUseId, error: detail });
+            out.next({ type: 'plan_step_status', stepId: step.id, status: 'failed', toolUseId, durationMs: Date.now() - t0 });
+            throw new Error(`${step.tool}：${detail}`);
           }
         }),
       );
+
+      req.signal?.throwIfAborted();
+      const inactive = results.find((result) => result.status === 'rejected' && /^agent_run_(not_active|state_unavailable)$/.test(result.reason?.message));
+      if (inactive?.status === 'rejected') throw inactive.reason;
 
       let anyFailure: string | null = null;
       for (let i = 0; i < results.length; i++) {
@@ -189,7 +222,8 @@ export class MockAgentRuntime implements AgentRuntime {
         }
       }
       if (anyFailure) {
-        await this.emitTextStream(out, `\n\n中途失败：${anyFailure}（已完成 ${completed.size}/${plan.steps.length} 步）`);
+        for (const step of pending.values()) out.next({ type: 'plan_step_status', stepId: step.id, status: 'skipped' });
+        await this.emitTextStream(out, `\n\n本次工作流未全部完成（已完成 ${completed.size}/${plan.steps.length} 步）。${anyFailure}`);
         await this.chargeTurn(req, messageId, out);
         out.next({ type: 'message_complete', messageId, stopReason: 'error' });
         out.next({ type: 'done', conversationId: req.conversationId });
@@ -233,12 +267,13 @@ export class MockAgentRuntime implements AgentRuntime {
     return input;
   }
 
-  private async recallMemoryContext(tenantId: string): Promise<{ count: number; brand?: string; market?: string } | null> {
+  private async recallMemoryContext(req: AgentTurnRequest): Promise<{ count: number; brand?: string; market?: string } | null> {
     if (!this.registry.has('memory_recall')) return null;
+    await assertAgentRunActive(req);
     try {
       const r = await this.registry.get('memory_recall').execute(
         { category: 'preference' },
-        { tenantId, userId: '' },
+        { tenantId: req.tenantId, userId: req.userId, conversationId: req.conversationId, agentRunId: req.agentRunId, assertRunActive: req.assertRunActive, signal: req.signal },
       );
       const items: any[] = r.output?.items ?? [];
       if (items.length === 0) return { count: 0 };
@@ -246,6 +281,7 @@ export class MockAgentRuntime implements AgentRuntime {
       const market = items.find((i) => i.key === 'main_market')?.value;
       return { count: items.length, brand, market };
     } catch {
+      req.signal?.throwIfAborted();
       return null;
     }
   }
@@ -349,11 +385,11 @@ export class MockAgentRuntime implements AgentRuntime {
 
   private evaluate(tool: string, result: any): string {
     if (tool === 'image_generate') {
-      const n = result.artifacts?.length ?? 0;
+      const n = result.output.image_count ?? result.artifacts?.length ?? 0;
       return `\n\n✓ 已为你生成 **${n} 张图**（${result.output.feature}）。点开下方卡片查看，满意可以右键保存。需要换个风格？告诉我新的 prompt。`;
     }
     if (tool === 'listing_generate') {
-      return `\n\n✓ Listing 草稿已生成。标题 ${result.output.char_count?.title} 字符，符合 Amazon 限制。需要调语气/换市场，再让我改。`;
+      return `\n\n✓ Listing 草稿已生成。${this.listingDetails(result.output)}。上架前请复核文案与校验提示。`;
     }
     if (tool === 'product_research') {
       const top = result.output.candidates?.[0];
@@ -380,21 +416,30 @@ export class MockAgentRuntime implements AgentRuntime {
       lines.push(`${i++}. **AI 出图** · ${results.image_generate.feature || results.image_generate.image_count + ' 张'}`);
     }
     if (lst) {
-      lines.push(`${i++}. **Listing 文案** · 标题 ${lst.char_count?.title} 字符，5 条 bullets`);
+      lines.push(`${i++}. **Listing 文案** · ${this.listingDetails(lst)}`);
     }
     lines.push('\n所有产物已展示在上方。可以分别再调整任一步。');
     return lines.join('\n');
   }
 
-  private async emitThinking(out: Subject<AgentEvent>, text: string) {
+  private listingDetails(output: any): string {
+    const title = typeof output?.title === 'string' ? output.title : '';
+    const titleDetail = title ? `标题 ${title.length} 字符` : '未返回标题';
+    const bullets = Array.isArray(output?.bullets) ? output.bullets.filter((item: unknown) => typeof item === 'string' && item.trim()).length : 0;
+    return `${titleDetail}，${bullets} 条 bullets`;
+  }
+
+  private async emitThinking(out: Subscriber<AgentEvent>, text: string) {
     for (const ch of text) {
+      if (out.closed) return;
       out.next({ type: 'thinking_delta', delta: ch });
       await new Promise((r) => setTimeout(r, 8));
     }
   }
 
-  private async emitTextStream(out: Subject<AgentEvent>, text: string) {
+  private async emitTextStream(out: Subscriber<AgentEvent>, text: string) {
     for (const ch of text) {
+      if (out.closed) return;
       out.next({ type: 'text_delta', delta: ch });
       await new Promise((r) => setTimeout(r, 12));
     }

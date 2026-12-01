@@ -1,0 +1,213 @@
+/* Appearance tokens. RGB channels allow Tailwind opacity modifiers to compose
+   without changing image pixels, preview documents, or third-party frames. */
+:root {
+  --cream-50: 255 255 255;
+  --cream-100: 247 245 248;
+  --cream-200: 240 237 243;
+  --cream-300: 233 229 237;
+  --cream-400: 221 216 227;
+  --cream-500: 188 182 198;
+  --ink-900: 35 33 38;
+  --ink-800: 52 49 57;
+  --ink-700: 78 73 84;
+  --ink-600: 104 97 111;
+  --ink-500: 111 104 119;
+  --ink-400: 116 109 125;
+  --ink-300: 183 175 191;
+  --ink-200: 217 211 223;
+  --ink-100: 237 233 240;
+  --claude-50: 243 240 252;
+  --claude-100: 234 229 250;
+  --claude-200: 216 208 242;
+  --claude-300: 196 185 229;
+  --claude-400: 169 152 209;
+  --claude-500: 138 118 174;
+  --claude-600: 57 49 63;
+  --claude-700: 37 34 41;
+  --pastel-lavender: 231 226 251;
+  --pastel-butter: 255 242 210;
+  --pastel-mint: 223 244 234;
+  --pastel-peach: 251 227 220;
+  --desk: #D6D3D9;
+  --shell: #EAE5EE;
+  --action: 37 34 41;
+  --action-hover: 57 49 63;
+  --edge: 255 255 255;
+  --scrim: 9 12 18;
+  --canvas-bg: #F7F5F8;
+  --canvas-grid: #D5CFDD;
+  --canvas-mask: rgb(233 229 237 / 0.7);
+  --chart-1: #9383BC;
+  --chart-2: #649681;
+  --chart-3: #B79145;
+  --chart-4: #C48072;
+  --shadow-soft: 0 2px 5px rgb(55 40 75 / 0.035), 0 0 0 1px rgb(55 40 75 / 0.035), inset 0 1px 0 rgb(255 255 255 / 0.9);
+  --shadow-lift: 0 8px 24px -10px rgb(57 42 78 / 0.18), inset 0 1px 0 rgb(255 255 255 / 0.8);
+  --shadow-card: 0 24px 70px -24px rgb(48 32 65 / 0.24), 0 0 0 1px rgb(55 40 75 / 0.04);
+  --shadow-inset: inset 0 2px 4px rgb(54 38 73 / 0.045), 0 1px 0 rgb(255 255 255 / 0.9);
+  --shadow-shell: inset 0 1px 0 rgb(255 255 255 / 0.75), 0 14px 45px -28px rgb(49 35 65 / 0.3);
+  --shadow-tone: inset 0 1px 0 rgb(255 255 255 / 0.65), 0 5px 12px -8px rgb(58 42 76 / 0.16);
+  --red-soft: 254 242 242; --red-text: 185 28 28; --red-line: 254 202 202;
+  --amber-soft: 255 251 235; --amber-text: 146 64 14; --amber-line: 253 230 138;
+  --emerald-soft: 236 253 245; --emerald-text: 4 120 87; --emerald-line: 167 243 208;
+  --blue-soft: 239 246 255; --blue-text: 29 78 216; --blue-line: 191 219 254;
+  --violet-soft: 245 243 255; --violet-text: 109 40 217; --violet-line: 221 214 254;
+  color-scheme: light;
+}
+
+:root[data-appearance='paper'] {
+  --cream-50: 255 252 245;
+  --cream-100: 245 239 228;
+  --cream-200: 238 229 215;
+  --cream-300: 226 215 198;
+  --cream-400: 211 195 174;
+  --cream-500: 173 154 132;
+  --ink-900: 60 51 43;
+  --ink-800: 77 65 53;
+  --ink-700: 96 81 65;
+  --ink-600: 115 96 77;
+  --ink-500: 122 102 82;
+  --ink-400: 125 104 84;
+  --ink-300: 171 152 131;
+  --ink-200: 211 195 175;
+  --ink-100: 235 225 209;
+  --claude-50: 250 240 224;
+  --claude-100: 242 225 201;
+  --claude-200: 231 203 169;
+  --claude-300: 212 174 130;
+  --claude-400: 195 148 98;
+  --claude-500: 183 123 83;
+  --claude-600: 109 76 51;
+  --claude-700: 84 61 43;
+  --pastel-lavender: 232 223 211;
+  --pastel-butter: 246 232 201;
+  --pastel-mint: 224 231 211;
+  --pastel-peach: 244 221 205;
+  --desk: #D8CDBE; --shell: #EAE0D0;
+  --action: 84 61 43; --action-hover: 109 76 51; --edge: 255 252 245;
+  --canvas-bg: #F5EFE4; --canvas-grid: #D4C5B1; --canvas-mask: rgb(226 215 198 / 0.72);
+  --chart-1: #A57850; --chart-2: #7E9473; --chart-3: #BD9C50; --chart-4: #BB7C66;
+  --shadow-soft: 0 2px 5px rgb(80 57 32 / 0.04), 0 0 0 1px rgb(80 57 32 / 0.045), inset 0 1px 0 rgb(255 252 245 / 0.9);
+  --shadow-lift: 0 8px 24px -10px rgb(80 57 32 / 0.2), inset 0 1px 0 rgb(255 252 245 / 0.8);
+  --shadow-card: 0 24px 70px -24px rgb(80 57 32 / 0.24), 0 0 0 1px rgb(80 57 32 / 0.05);
+  --shadow-inset: inset 0 2px 4px rgb(80 57 32 / 0.05), 0 1px 0 rgb(255 252 245 / 0.85);
+}
+
+/* Shared dark material: elevation is expressed by surface and a quiet edge. */
+:root[data-theme='dark'] {
+  --cream-50: 34 36 42;
+  --cream-100: 22 23 27;
+  --cream-200: 43 45 53;
+  --cream-300: 56 59 68;
+  --cream-400: 76 80 91;
+  --cream-500: 106 114 128;
+  --ink-900: 241 242 245;
+  --ink-800: 224 226 233;
+  --ink-700: 201 205 215;
+  --ink-600: 180 186 199;
+  --ink-500: 160 167 181;
+  --ink-400: 146 154 172;
+  --ink-300: 109 118 136;
+  --ink-200: 78 85 101;
+  --ink-100: 47 51 61;
+  --claude-50: 45 41 56;
+  --claude-100: 57 50 73;
+  --claude-200: 79 68 101;
+  --claude-300: 133 115 166;
+  --claude-400: 160 139 196;
+  --claude-500: 183 167 221;
+  --claude-600: 199 186 231;
+  --claude-700: 216 206 239;
+  --pastel-lavender: 48 44 61;
+  --pastel-butter: 57 50 36;
+  --pastel-mint: 35 53 48;
+  --pastel-peach: 61 43 43;
+  --desk: #101115; --shell: #1B1D23;
+  --action: 82 92 112; --action-hover: 97 108 130; --edge: 72 77 88;
+  --canvas-bg: #16171B; --canvas-grid: #3A3E48; --canvas-mask: rgb(16 17 21 / 0.72);
+  --chart-1: #B7A7DD; --chart-2: #8CC8AF; --chart-3: #D9B979; --chart-4: #DAA394;
+  --shadow-soft: 0 1px 3px rgb(0 0 0 / 0.2), 0 0 0 1px rgb(255 255 255 / 0.055), inset 0 1px 0 rgb(255 255 255 / 0.035);
+  --shadow-lift: 0 8px 24px -10px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.09);
+  --shadow-card: 0 24px 70px -24px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.08);
+  --shadow-inset: inset 0 1px 3px rgb(0 0 0 / 0.22), 0 1px 0 rgb(255 255 255 / 0.04);
+  --shadow-shell: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 14px 45px -28px rgb(0 0 0 / 0.6);
+  --shadow-tone: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(255 255 255 / 0.035);
+  --red-soft: 60 34 38; --red-text: 255 170 170; --red-line: 109 56 65;
+  --amber-soft: 59 47 28; --amber-text: 245 208 134; --amber-line: 111 89 46;
+  --emerald-soft: 28 53 43; --emerald-text: 137 222 183; --emerald-line: 49 100 78;
+  --blue-soft: 30 46 68; --blue-text: 156 200 255; --blue-line: 54 81 117;
+  --violet-soft: 46 36 67; --violet-text: 204 181 255; --violet-line: 90 67 128;
+  color-scheme: dark;
+}
+
+:root[data-appearance='ocean'] {
+  --cream-50: 19 43 60;
+  --cream-100: 12 27 39;
+  --cream-200: 25 53 72;
+  --cream-300: 37 66 85;
+  --cream-400: 55 89 111;
+  --cream-500: 83 120 142;
+  --ink-900: 229 243 249;
+  --ink-800: 211 233 244;
+  --ink-700: 185 214 229;
+  --ink-600: 161 194 213;
+  --ink-500: 144 179 200;
+  --ink-400: 133 171 193;
+  --ink-300: 94 139 165;
+  --ink-200: 57 98 123;
+  --ink-100: 28 61 81;
+  --claude-50: 20 54 68;
+  --claude-100: 26 71 85;
+  --claude-200: 39 93 111;
+  --claude-300: 72 139 158;
+  --claude-400: 96 170 187;
+  --claude-500: 121 199 216;
+  --claude-600: 154 218 230;
+  --claude-700: 189 234 241;
+  --pastel-lavender: 27 49 78;
+  --pastel-butter: 54 56 43;
+  --pastel-mint: 20 63 67;
+  --pastel-peach: 58 45 57;
+  --desk: #07151F; --shell: #102333;
+  --action: 28 98 132; --action-hover: 35 112 148; --edge: 54 85 105;
+  --canvas-bg: #0C1B27; --canvas-grid: #294B60; --canvas-mask: rgb(7 21 31 / 0.75);
+  --chart-1: #79C7D8; --chart-2: #83CDB5; --chart-3: #DDC58E; --chart-4: #DCA7B1;
+  --blue-soft: 21 53 77; --blue-text: 148 213 248; --blue-line: 44 88 119;
+}
+
+:root {
+  --bg: var(--cream-100); --bg-elev: var(--cream-50);
+  --fg: var(--ink-900); --fg-muted: var(--ink-500);
+  --border: var(--cream-300); --accent: var(--claude-500);
+  --control: rgb(var(--cream-100));
+  --lavender: rgb(var(--pastel-lavender)); --butter: rgb(var(--pastel-butter));
+  --mint: rgb(var(--pastel-mint)); --peach: rgb(var(--pastel-peach));
+  --shadow-material: var(--shadow-soft);
+  --rose-soft: var(--red-soft); --rose-text: var(--red-text); --rose-line: var(--red-line);
+  --yellow-soft: var(--amber-soft); --yellow-text: var(--amber-text); --yellow-line: var(--amber-line);
+  --green-soft: var(--emerald-soft); --green-text: var(--emerald-text); --green-line: var(--emerald-line);
+  --sky-soft: var(--blue-soft); --sky-text: var(--blue-text); --sky-line: var(--blue-line);
+  --purple-soft: var(--violet-soft); --purple-text: var(--violet-text); --purple-line: var(--violet-line);
+  --xy-background-color: var(--canvas-bg);
+  --xy-node-background-color: rgb(var(--bg-elev)); --xy-node-color: rgb(var(--fg));
+  --xy-edge-stroke: var(--canvas-grid);
+  --xy-controls-button-background-color: rgb(var(--bg-elev));
+  --xy-controls-button-background-color-hover: rgb(var(--cream-200));
+  --xy-controls-button-color: rgb(var(--fg)); --xy-controls-button-border-color: rgb(var(--border));
+  --xy-minimap-background-color: rgb(var(--bg-elev));
+}
+
+.react-flow__controls button {
+  background: rgb(var(--bg-elev)); color: rgb(var(--fg)); border-color: rgb(var(--border));
+}
+.react-flow__controls button:hover { background: rgb(var(--cream-200)); }
+.react-flow__controls button svg { fill: currentColor; }
+.react-flow__minimap { background: rgb(var(--bg-elev)); }
+
+/* Core actions retain a literal white label; media/white document previews do
+   not inherit a foreground inversion. Legacy cream labels on solid actions do. */
+:is(.bg-ink-900, .bg-ink-800, .bg-claude-orange, .bg-claude-700).text-cream-50 { color: #fff; }
+
+@media print {
+  :root[data-theme] { color-scheme: light; }
+}

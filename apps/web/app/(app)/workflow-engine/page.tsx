@@ -38,7 +38,7 @@ export default function WorkflowEngineListPage() {
           <h1 className="text-2xl font-semibold mb-1">自动化工作流</h1>
           <p className="text-sm text-ink-600">可视化编排多步任务，定时 / 触发执行</p>
         </div>
-        <button onClick={() => setCreating(true)} className="bg-claude-orange text-white px-4 py-2.5 rounded-md text-sm min-h-[44px] self-start sm:self-auto">+ 新建工作流</button>
+        <button onClick={() => setCreating(true)} className="material-button min-h-11 self-start rounded-full bg-ink-900 px-5 py-2.5 text-sm font-medium text-white sm:self-auto">+ 新建工作流</button>
       </div>
 
       {loading ? <SkeletonTable rows={4} cols={3} /> : workflows.length === 0 ? (
@@ -50,16 +50,16 @@ export default function WorkflowEngineListPage() {
           action={{ label: '创建第一个', onClick: () => setCreating(true) }}
         />
       ) : (
-        <div className="space-y-2">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {workflows.map((w) => (
-            <Link key={w.id} href={`/workflow-engine/${w.id}`} className="block border border-ink-100 rounded-lg p-4 hover:border-claude-orange transition-colors">
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="font-medium flex items-center gap-2">
+            <Link key={w.id} href={`/workflow-engine/${w.id}`} className="material-card block rounded-[24px] p-6 transition-shadow hover:shadow-lift">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2 font-semibold">
                     {w.name}
-                    <span className={`text-xs px-1.5 py-0.5 rounded ${STATUS_COLOR[w.status] ?? ''}`}>{w.status}</span>
+                    <span className={`rounded-full px-2.5 py-1 text-[10px] font-medium ${STATUS_COLOR[w.status] ?? ''}`}>{w.status}</span>
                   </div>
-                  {w.description && <div className="text-sm text-ink-500 mt-0.5">{w.description}</div>}
+                  {w.description && <div className="mt-2 text-sm leading-6 text-ink-500">{w.description}</div>}
                 </div>
                 <div className="text-right text-xs text-ink-500">
                   {w.lastRunAt ? (
@@ -92,12 +92,12 @@ function CreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
   };
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
-      <div className="bg-white rounded-xl p-6 w-full max-w-[92vw] sm:max-w-lg" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-900/30 p-4 backdrop-blur-sm" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label="新建工作流" className="material-card max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-[28px] p-6" onClick={(e) => e.stopPropagation()}>
         <h2 className="font-semibold text-lg mb-4">新建工作流</h2>
         <div className="space-y-3">
-          <input placeholder="名称" value={name} onChange={(e) => setName(e.target.value)} className="w-full border border-ink-200 rounded px-3 py-2 text-sm" />
-          <input placeholder="描述（可选）" value={description} onChange={(e) => setDescription(e.target.value)} className="w-full border border-ink-200 rounded px-3 py-2 text-sm" />
+          <input aria-label="工作流名称" placeholder="名称" value={name} onChange={(e) => setName(e.target.value)} className="material-inset w-full rounded-2xl border border-transparent px-4 py-3 text-sm outline-none focus:border-claude-400" />
+          <input aria-label="工作流描述" placeholder="描述（可选）" value={description} onChange={(e) => setDescription(e.target.value)} className="material-inset w-full rounded-2xl border border-transparent px-4 py-3 text-sm outline-none focus:border-claude-400" />
           <div>
             <label className="text-sm text-ink-600 mb-1 block">起始模板</label>
             <div className="space-y-1.5">
@@ -107,7 +107,7 @@ function CreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
                 ['research_to_listing', '选品→Listing', 'knowledge_search → listing_generate → image_generate'],
                 ['daily_inventory', '每日库存巡检', 'amazon_sync → 缺货检测 → 邮件提醒'],
               ] as const).map(([key, title, desc]) => (
-                <label key={key} className={`flex items-start gap-2 p-2 rounded border cursor-pointer ${template === key ? 'border-claude-orange bg-cream-50' : 'border-ink-200'}`}>
+                <label key={key} className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-3 ${template === key ? 'tone-lavender border-claude-300' : 'border-cream-300'}`}>
                   <input type="radio" checked={template === key} onChange={() => setTemplate(key)} className="mt-1 accent-claude-orange" />
                   <div>
                     <div className="text-sm font-medium">{title}</div>
@@ -120,7 +120,7 @@ function CreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
         </div>
         <div className="flex justify-end gap-2 mt-5">
           <button onClick={onClose} className="text-sm text-ink-500 px-3 py-1.5">取消</button>
-          <button onClick={create} disabled={!name || busy} className="bg-claude-orange text-white px-4 py-1.5 rounded text-sm disabled:opacity-50">{busy ? '创建中…' : '创建'}</button>
+          <button onClick={create} disabled={!name || busy} className="material-button rounded-full bg-ink-900 px-5 py-2.5 text-sm font-medium text-white disabled:opacity-50">{busy ? '创建中…' : '创建'}</button>
         </div>
       </div>
     </div>

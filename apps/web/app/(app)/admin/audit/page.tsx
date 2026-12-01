@@ -176,7 +176,7 @@ function Inner() {
   };
 
   return (
-    <main className="px-6 sm:px-10 py-10 max-w-7xl mx-auto">
+    <main className="mx-auto w-full min-w-0 max-w-7xl px-4 py-6 sm:px-7 sm:py-7 xl:px-9 xl:py-8">
       {/* Header */}
       <div className="mb-7">
         <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
@@ -184,7 +184,7 @@ function Inner() {
         </div>
         <div className="flex items-end justify-between gap-4 flex-wrap">
           <div>
-            <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">审计日志</h1>
+            <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">审计日志</h1>
             <p className="text-ink-500 mt-2 text-sm leading-relaxed">
               跨租户聚合所有用户操作 · 按行为者 / 动作 / 资源 / 时间筛选 · 钻取至单条事件
             </p>

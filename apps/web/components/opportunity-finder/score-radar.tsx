@@ -19,7 +19,7 @@
  *       { key: 'trend', label: '趋势', value: 71 },
  *       { key: 'seasonality', label: '季节', value: 49 },
  *     ]}
- *     color="#CC785C"
+ *     color="#9383BC"
  *   />
  *
  * 用法（多组 overlay）：
@@ -27,7 +27,7 @@
  *     size={320}
  *     axes={['需求','竞争','季节','壁垒']}
  *     series={[
- *       { name: 'A', color: '#CC785C', values: [80, 60, 50, 70] },
+ *       { name: 'A', color: '#9383BC', values: [80, 60, 50, 70] },
  *       { name: 'B', color: '#0F766E', values: [55, 75, 60, 40] },
  *     ]}
  *   />
@@ -60,7 +60,7 @@ export interface ScoreRadarProps {
   className?: string;
 }
 
-const DEFAULT_COLOR = '#CC785C'; // claude-orange
+const DEFAULT_COLOR = '#9383BC'; // claude-orange
 
 export function ScoreRadar(props: ScoreRadarProps) {
   const size = props.size ?? 240;
@@ -133,7 +133,7 @@ export function ScoreRadar(props: ScoreRadarProps) {
             key={`ring-${idx}`}
             points={pts}
             fill="none"
-            stroke="#E7E2D5"
+            stroke="rgb(var(--border))"
             strokeWidth={1}
             strokeDasharray={idx === rings - 1 ? '' : '3 3'}
           />
@@ -148,7 +148,7 @@ export function ScoreRadar(props: ScoreRadarProps) {
           y1={cy}
           x2={p[0]}
           y2={p[1]}
-          stroke="#D8D2C4"
+          stroke="rgb(var(--border))"
           strokeWidth={1}
         />
       ))}
@@ -209,7 +209,7 @@ export function ScoreRadar(props: ScoreRadarProps) {
             x={lx}
             y={ly}
             fontSize={labelSize}
-            fill="#5A5648"
+            fill="rgb(var(--fg-muted))"
             textAnchor={anchor}
             dy={dy}
             style={{ fontFamily: 'inherit', userSelect: 'none' }}

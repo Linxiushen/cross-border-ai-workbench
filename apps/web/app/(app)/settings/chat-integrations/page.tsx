@@ -151,7 +151,7 @@ function ChatIntegrationsInner() {
           <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
             Chat receivers
           </div>
-          <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">聊天集成</h1>
+          <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">聊天集成</h1>
           <p className="text-ink-500 mt-2 text-sm leading-relaxed max-w-2xl">
             把 Slack / Discord / 飞书 的消息接入 LinkFox Agent。在对应平台配置 webhook 指向
             <code className="font-mono bg-cream-100 px-1 rounded mx-1">/chat-receiver/{'{'}platform{'}'}/events</code>

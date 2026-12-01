@@ -133,7 +133,7 @@ function Inner() {
           <div className="text-[10px] uppercase tracking-eyebrow text-claude-orange font-medium mb-1">
             ADMIN · QUEUES
           </div>
-          <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">任务队列控制台</h1>
+          <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">任务队列控制台</h1>
           <p className="text-sm text-ink-500 mt-2">
             实时状态分布 · 死信回放 · 卡住回收 · 历史清理
           </p>

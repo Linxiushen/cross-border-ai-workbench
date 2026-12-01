@@ -1,6 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, HeadBucketCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { GatewayHttpService } from '../model-gateway/gateway-http.service';
+import { readResponseBytes, requestPublicHttp } from '../../common/public-http';
 
 const UPLOAD_URL_TTL = 900;
 const PUBLIC_URL_TTL = 60 * 60 * 24 * 7;
@@ -12,7 +14,7 @@ export class StorageService {
   readonly bucket: string;
   readonly publicEndpoint: string;
 
-  constructor() {
+  constructor(private readonly http: GatewayHttpService) {
     this.bucket = process.env.S3_BUCKET || 'linkfox-assets';
     this.publicEndpoint = process.env.S3_PUBLIC_ENDPOINT || process.env.S3_ENDPOINT || 'http://localhost:9000';
     this.s3 = new S3Client({
@@ -29,14 +31,18 @@ export class StorageService {
   async createUploadUrl(opts: {
     key: string;
     mimeType: string;
-    maxSizeBytes?: number;
+    contentLength?: number;
   }): Promise<{ uploadUrl: string; publicUrl: string; expiresIn: number }> {
     const cmd = new PutObjectCommand({
       Bucket: this.bucket,
       Key: opts.key,
       ContentType: opts.mimeType,
+      ContentLength: opts.contentLength,
     });
-    const uploadUrl = await getSignedUrl(this.s3, cmd, { expiresIn: UPLOAD_URL_TTL });
+    const uploadUrl = await getSignedUrl(this.s3, cmd, {
+      expiresIn: UPLOAD_URL_TTL,
+      signableHeaders: new Set(['content-type', ...(opts.contentLength === undefined ? [] : ['content-length'])]),
+    });
     return {
       uploadUrl,
       publicUrl: this.publicUrlFor(opts.key),
@@ -49,6 +55,20 @@ export class StorageService {
     return getSignedUrl(this.s3, cmd, { expiresIn: PUBLIC_URL_TTL });
   }
 
+  /** Read a trusted bucket key through the SDK, never through a user URL. */
+  async readObject(key: string, opts: { maxBytes: number; signal: AbortSignal }): Promise<{ body: Buffer; contentType?: string }> {
+    if (!key || !Number.isSafeInteger(opts.maxBytes) || opts.maxBytes < 1 || opts.maxBytes > 128 * 1024 * 1024) throw new Error('Invalid object read');
+    opts.signal.throwIfAborted();
+    const result = await this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }), { abortSignal: opts.signal });
+    if (!result.Body) throw new Error('Object body is missing');
+    const headers = new Headers();
+    if (result.ContentLength !== undefined) headers.set('content-length', String(result.ContentLength));
+    const response = new Response(result.Body.transformToWebStream() as ReadableStream, { headers });
+    const body = await readResponseBytes(response, opts.maxBytes, opts.signal);
+    opts.signal.throwIfAborted();
+    return { body, contentType: result.ContentType };
+  }
+
   async headObject(key: string): Promise<{ size: number; contentType?: string } | null> {
     try {
       const r = await this.s3.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
@@ -56,6 +76,11 @@ export class StorageService {
     } catch {
       return null;
     }
+  }
+
+  /** Unlike optional object lookup, readiness must propagate access/network errors. */
+  async checkBucket(signal: AbortSignal): Promise<void> {
+    await this.s3.send(new HeadBucketCommand({ Bucket: this.bucket }), { abortSignal: signal });
   }
 
   publicUrlFor(key: string): string {
@@ -78,6 +103,7 @@ export class StorageService {
     body: Buffer | Uint8Array;
     contentType: string;
     cacheControl?: string;
+    signal?: AbortSignal;
   }): Promise<{ publicUrl: string; s3Uri: string; size: number }> {
     await this.s3.send(new PutObjectCommand({
       Bucket: this.bucket,
@@ -85,7 +111,7 @@ export class StorageService {
       Body: opts.body,
       ContentType: opts.contentType,
       CacheControl: opts.cacheControl ?? 'public, max-age=31536000, immutable',
-    }));
+    }), { abortSignal: opts.signal });
     return {
       publicUrl: this.publicUrlFor(opts.key),
       s3Uri: `s3://${this.bucket}/${opts.key}`,
@@ -111,24 +137,26 @@ export class StorageService {
   }): Promise<{ publicUrl: string; s3Uri: string; mimeType: string; size: number }> {
     const maxBytes = opts.maxBytes ?? 100 * 1024 * 1024;
     const timeoutMs = opts.timeoutMs ?? 30_000;
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 128 * 1024 * 1024) throw new Error('Invalid media size limit');
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000) throw new Error('Invalid media timeout');
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const timer = setTimeout(() => ctrl.abort(new Error('Media mirror timed out')), timeoutMs);
     try {
-      const res = await fetch(opts.sourceUrl, { signal: ctrl.signal });
-      if (!res.ok) throw new Error(`fetch ${opts.sourceUrl} → HTTP ${res.status}`);
-      const cl = res.headers.get('content-length');
-      if (cl && parseInt(cl, 10) > maxBytes) {
-        throw new Error(`source too large: ${cl} > ${maxBytes}`);
+      const res = await requestPublicHttp(this.http, opts.sourceUrl, {
+        signal: ctrl.signal, timeoutMs, maxResponseBytes: maxBytes, maxRedirects: 3,
+      });
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        throw new Error(`Media source returned HTTP ${res.status}`);
       }
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.byteLength > maxBytes) {
-        throw new Error(`source too large after download: ${buf.byteLength} > ${maxBytes}`);
-      }
+      const buf = await readResponseBytes(res, maxBytes, ctrl.signal);
       const mimeType =
         opts.mimeType ||
         res.headers.get('content-type')?.split(';')[0].trim() ||
         'application/octet-stream';
-      const put = await this.putObject({ key: opts.key, body: buf, contentType: mimeType });
+      ctrl.signal.throwIfAborted();
+      const put = await this.putObject({ key: opts.key, body: buf, contentType: mimeType, signal: ctrl.signal });
+      ctrl.signal.throwIfAborted();
       return { ...put, mimeType };
     } finally {
       clearTimeout(timer);

@@ -52,6 +52,7 @@ export interface AuthResponse {
 }
 
 export interface CreateImageJobRequest {
+  taskId?: string;
   featureCode: FeatureCode;
   templateId?: string;
   inputs: {

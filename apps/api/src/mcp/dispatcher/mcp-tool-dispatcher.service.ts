@@ -6,6 +6,11 @@ import {
   ProvenanceTag,
 } from '../mcp.types';
 
+export const undeclaredToolProvenance = (): ProvenanceTag => ({
+  source: 'unknown',
+  note: 'tool did not declare data provenance; source and freshness are unverified',
+});
+
 /**
  * MCPToolDispatcher — wraps tool execution to guarantee that every result
  * carries a `provenance` tag that is BOTH:
@@ -15,34 +20,17 @@ import {
  *      tool_result block, so the grounding-aware system prompt can read
  *      `provenance.source` before quoting any number.
  *
- * Tools that don't self-declare provenance are conservatively treated as
- * 'real' (their authors must opt-in to flag synthesis). We deliberately do
- * NOT auto-detect synthesis — false negatives are worse than false positives:
- * a tool labeled real that's actually synthetic causes confident fabrication;
- * a tool labeled synthetic that's actually real just makes the LLM hedge.
+ * Tools that don't self-declare provenance remain unverified. Dispatch time
+ * is not the underlying data's acquisition time, so no timestamp is invented.
  *
  * The wrapped envelope shape (sent to the LLM) is:
  *   { data: <original output>, provenance: { source, freshness?, ... } }
  *
- * Tools that previously returned `{ output: { foo: 1 } }` now get the LLM
- * to see `{ data: { foo: 1 }, provenance: { source: 'real', freshness: ... } }`
- * which is unambiguous to read at any temperature.
+ * The envelope never upgrades a missing declaration into a real data source.
  */
 @Injectable()
 export class MCPToolDispatcherService {
   private readonly logger = new Logger(MCPToolDispatcherService.name);
-
-  /**
-   * Default provenance when a tool returns no explicit tag. Conservatively
-   * tagged 'real' — opting-in to 'synthetic' is the tool author's job.
-   */
-  private defaultProvenance(): ProvenanceTag {
-    return {
-      source: 'real',
-      freshness: new Date().toISOString(),
-      note: 'tool did not declare provenance; assumed real',
-    };
-  }
 
   /**
    * Execute a tool and ensure the result carries a provenance tag.
@@ -55,18 +43,10 @@ export class MCPToolDispatcherService {
     ctx: MCPToolContext,
     exec: () => Promise<MCPToolResult & { _cacheHit?: boolean }>,
   ): Promise<MCPToolResult & { _cacheHit?: boolean }> {
-    const r = await exec();
-    if (!r.provenance) {
-      r.provenance = this.defaultProvenance();
-    } else {
-      // Backfill freshness for real/cached_real when the tool forgot to set it
-      if (
-        (r.provenance.source === 'real' || r.provenance.source === 'cached_real') &&
-        !r.provenance.freshness
-      ) {
-        r.provenance.freshness = new Date().toISOString();
-      }
-    }
+    const original = await exec();
+    // A tool/cache may share or freeze its result. Normalize into a new
+    // envelope rather than modifying that result or its nested metadata.
+    const r = { ...original, provenance: original.provenance ? { ...original.provenance } : undeclaredToolProvenance() };
     // Log so ops can spot tools that ship without a tag once the rollout
     // settles. (Sampled to avoid log noise.)
     if (Math.random() < 0.02) {
@@ -89,7 +69,7 @@ export class MCPToolDispatcherService {
    * field wins) so the LLM never sees a contradictory shape.
    */
   toLLMPayload(result: MCPToolResult): string {
-    const provenance = result.provenance ?? this.defaultProvenance();
+    const provenance = result.provenance ?? undeclaredToolProvenance();
     return JSON.stringify({
       data: result.output,
       provenance,

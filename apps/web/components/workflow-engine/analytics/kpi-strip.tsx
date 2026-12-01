@@ -59,7 +59,7 @@ function Tile({
   tone?: 'good' | 'warn' | 'bad';
 }) {
   return (
-    <div className="rounded-xl border border-ink-100 bg-white p-3 hover:shadow-sm transition-shadow">
+    <div className={`material-card rounded-[22px] p-4 ${tone === 'good' ? 'tone-mint' : tone === 'warn' ? 'tone-butter' : tone === 'bad' ? 'tone-peach' : ''}`}>
       <div className="text-[11px] uppercase tracking-wide text-ink-400">{label}</div>
       <div
         className={cn(
@@ -82,7 +82,7 @@ function SlaBurnTile({ burn }: { burn: WfSlaBurn }) {
   const tone = burn.status === 'over' ? 'bad' : burn.status === 'warn' ? 'warn' : 'good';
   const targetPct = (burn.targetSuccessRate * 100).toFixed(1);
   return (
-    <div className="rounded-xl border border-ink-100 bg-white p-3">
+    <div className="material-card tone-lavender rounded-[22px] p-4">
       <div className="text-[11px] uppercase tracking-wide text-ink-400">SLO 燃尽 (目标 {targetPct}%)</div>
       <div
         className={cn(

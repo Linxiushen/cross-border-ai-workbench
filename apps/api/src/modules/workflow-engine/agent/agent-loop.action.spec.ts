@@ -131,6 +131,36 @@ describe('AgentLoopAction', () => {
     const a = new AgentLoopAction(fakeStructured([]), fakeDispatcher({}));
     await expect(a.execute({ goal: '' }, ctx)).rejects.toThrow('goal');
   });
+  it('reports only actually dispatched tools and forwards their recorded credits', async () => {
+    const structured = fakeStructured([
+      { ok: true, data: { thought: 'unknown', action: 'use_tool', tool: 'unlisted' } },
+      { ok: true, data: { thought: 'search', action: 'use_tool', tool: 'knowledge_search', tool_input_json: '{"query":"x"}' } },
+      { ok: true, data: { thought: 'done', action: 'finish', answer: 'done' } },
+    ]);
+    const action = new AgentLoopAction(structured, fakeDispatcher({ knowledge_search: () => ({ outputs: {}, creditsCharged: 3 }) }));
+    const result = await action.execute({ goal: 'g' }, { ...ctx, emit: () => { throw new Error('telemetry offline'); } });
+    expect(result.outputs.toolsUsed).toEqual(['knowledge_search']);
+    expect(result.creditsCharged).toBe(3);
+    expect(result.outputs.stepCount).toBe(3);
+  });
+  it.each(['{"query":"x","connectionId":"other"}', '{"query":"x","tenantId":"other"}', '[{"query":"x"}]', 'not JSON'])(
+    'keeps unauthorized routes and invalid arguments from reaching tools (%s)', async (args) => {
+      const structured = fakeStructured([
+        { ok: true, data: { thought: 'search', action: 'use_tool', tool: 'knowledge_search', tool_input_json: args } },
+        { ok: true, data: { thought: 'done', action: 'finish', answer: 'done' } },
+      ]);
+      const dispatcher = fakeDispatcher({});
+      const result = await new AgentLoopAction(structured, dispatcher).execute({ goal: 'g' }, ctx);
+      expect(dispatcher.dispatched).toEqual([]);
+      expect(result.outputs.toolsUsed).toEqual([]);
+      expect(result.outputs.steps[0]).toMatchObject({ toolInput: null, error: true });
+    },
+  );
+  it('rejects malformed tool grants before asking the model for a decision', async () => {
+    const model = fakeStructured([]);
+    await expect(new AgentLoopAction(model, fakeDispatcher({})).execute({ goal: 'g', tools: 'search' }, ctx)).rejects.toThrow('tools');
+    expect(model.calls).toHaveLength(0);
+  });
 
   it('throws when reasoning call fails', async () => {
     const a = new AgentLoopAction(fakeStructured([{ ok: false, error: 'no key' }]), fakeDispatcher({}));

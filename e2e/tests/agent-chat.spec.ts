@@ -13,8 +13,8 @@
  * complementary signals to keep the test resilient to refactors.
  */
 
-import { expect, test } from '@playwright/test';
-import { loginFreshUser } from './_helpers';
+import { expect, test } from './_fixtures';
+import { ALLOW_MODEL_GENERATION, MODEL_GENERATION_SKIP_REASON, loginFreshUser } from './_helpers';
 
 test.describe('agent chat', () => {
   test('register → /chat shows composer', async ({ page, request }) => {
@@ -28,6 +28,7 @@ test.describe('agent chat', () => {
   });
 
   test('send message → SSE stream emits at least one chunk', async ({ page, request }) => {
+    test.skip(!ALLOW_MODEL_GENERATION, MODEL_GENERATION_SKIP_REASON);
     await loginFreshUser(page, request, 'chat-sse');
     await page.goto('/chat');
 
@@ -35,43 +36,43 @@ test.describe('agent chat', () => {
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await textarea.fill('帮我做无线耳机选品调研');
+    const streamResponse = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/v1/agent/converse' &&
+      response.request().method() === 'POST',
+    );
     await page.keyboard.press('Enter');
-    await expect(page.getByText(/调用工具：选品调研/).first()).toBeVisible({ timeout: 30_000 });
+    const stream = await streamResponse;
+    expect([200, 201]).toContain(stream.status());
+    expect(stream.headers()['content-type']).toContain('text/event-stream');
+    await expect(page.getByText('product_research', { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('选品调研', { exact: true }).first()).toBeVisible();
   });
 
   test('conversation persists in sidebar after send', async ({ page, request }) => {
+    test.skip(!ALLOW_MODEL_GENERATION, MODEL_GENERATION_SKIP_REASON);
     await loginFreshUser(page, request, 'chat-sidebar');
     await page.goto('/chat');
 
     const textarea = page.locator('textarea').first();
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
-    const prompt = `e2e test prompt ${Date.now()}`;
+    // Keep the prompt below the server's 24-character title limit.
+    const prompt = `qa-e2e persist ${Date.now().toString().slice(-6)}`;
     await textarea.fill(prompt);
     await page.keyboard.press('Enter');
 
-    // Wait for SOMETHING to acknowledge the send — either an assistant
-    // reply node or the user message echoed in the thread.
-    await page
-      .locator(`text=/${prompt.slice(0, 16).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`)
-      .first()
-      .waitFor({ state: 'visible', timeout: 30_000 })
-      .catch(() => {
-        // Tolerate the message being truncated/stripped — fall through.
-      });
-
-    // The conversation rail should now contain at least one entry.
-    const sidebar = page.locator('aside').first();
-    await expect(sidebar).toBeVisible();
+    // A static sidebar is not evidence that the new conversation persisted.
+    const conversationButton = page.getByRole('button', { name: new RegExp(`^${prompt}(?:\\s|$)`) });
+    await expect(conversationButton).toBeVisible();
+    await page.reload();
+    await expect(conversationButton).toBeVisible();
   });
 
   test('unauthenticated /chat redirects to /login', async ({ page }) => {
     // No tokens primed — guard should bounce us.
     await page.goto('/chat');
     // Allow either a client-side redirect or a server-side 401 → /login.
-    await page.waitForURL(/\/login/, { timeout: 10_000 }).catch(() => {
-      // Some setups render a 401 card instead — accept that too.
-    });
-    expect(page.url()).toMatch(/\/login|\/chat/);
+    await page.waitForURL(/\/login/, { timeout: 10_000 });
+    await expect(page.locator('input[type=email]')).toBeVisible();
   });
 });

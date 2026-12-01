@@ -44,7 +44,7 @@ export function HowItWorks() {
   }, []);
 
   return (
-    <section className="py-20 bg-cream-50/40 border-y border-cream-400/60">
+    <section className="mx-3 rounded-[28px] bg-white px-3 py-16 sm:mx-6 sm:py-20">
       <div className="max-w-5xl mx-auto px-6">
         <header className="text-center mb-14">
           <div className="inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-ink-500">
@@ -52,8 +52,8 @@ export function HowItWorks() {
             How it works · 三步上手
             <span className="inline-block w-1.5 h-1.5 bg-claude-orange rounded-full" />
           </div>
-          <h2 className="font-serif text-4xl md:text-5xl text-ink-900 mt-4 tracking-tight">
-            上手，只要<span className="text-claude-600">一句话</span>
+          <h2 className="text-3xl font-semibold md:text-4xl text-ink-900 mt-4 tracking-tight">
+            上手，只要<span className="text-ink-500">一句话</span>
           </h2>
           <p className="mt-5 text-ink-500 text-base">不用学软件、不用切工具 —— 把想做的事说出来，剩下的交给 AI。</p>
         </header>
@@ -67,18 +67,18 @@ export function HowItWorks() {
           {STEPS.map((s, i) => (
             <div
               key={s.no}
-              className={`relative z-10 text-center flex flex-col items-center transition-all duration-600 ease-out ${
+              className={`relative z-10 text-center flex flex-col items-center transition-[opacity,transform] duration-300 ease-out ${
                 inView ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-5'
               }`}
               style={{ transitionDelay: `${i * 140}ms` }}
             >
-              <div className="relative w-14 h-14 rounded-full bg-white border border-claude-200 shadow-soft flex items-center justify-center text-claude-orange">
+              <div className={`relative w-14 h-14 rounded-[18px] shadow-soft flex items-center justify-center text-ink-900 ${['tone-lavender', 'tone-butter', 'tone-mint'][i]}`}>
                 {s.icon}
-                <span className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-claude-orange text-white text-[10px] font-medium flex items-center justify-center shadow-soft">
+                <span className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-ink-900 text-white text-[10px] font-medium flex items-center justify-center shadow-soft">
                   {s.no.replace(/^0/, '')}
                 </span>
               </div>
-              <h3 className="font-serif text-xl text-ink-900 mt-5">{s.title}</h3>
+              <h3 className="text-lg font-semibold text-ink-900 mt-5">{s.title}</h3>
               <p className="mt-3 text-sm text-ink-600 leading-relaxed max-w-xs">{s.desc}</p>
             </div>
           ))}

@@ -9,7 +9,7 @@
  *   1. 用指定 agent runtime 跑这个 prompt
  *   2. 收集工具调用 + assistant 文本
  *   3. 对每条 assertion 评分
- *   4. （可选）调用 LLM-as-judge 给整体一个 1-5 分质量分
+ *   4. 保存真实完成状态和确定性断言分数（rubric 仅保留为说明，未运行 LLM judge）
  */
 
 export interface EvalCase {
@@ -31,9 +31,14 @@ export interface EvalCaseResult {
   judgeScore?: number;
   judgeReason?: string;
   durationMs: number;
+  errorCode?: 'case_timeout' | 'run_timeout' | 'canceled' | 'execution_failed' | 'tool_failed' | 'model_mismatch' | 'model_unattested' | 'approval_required' | 'output_limit';
 }
 
 export interface EvalReport {
+  runId?: string;
+  status?: 'done' | 'failed';
+  model?: string;
+  connectionId?: string;
   totalCases: number;
   passed: number;
   failed: number;
@@ -42,6 +47,16 @@ export interface EvalReport {
 }
 
 export const BUILTIN_DATASETS: { name: string; description: string; cases: EvalCase[] }[] = [
+  {
+    name: 'local-calculations-v1',
+    description: '可安全运行的本地计算和规则测试；只使用已审核的工具，不写记忆、不调用媒体生成或外部 MCP。',
+    cases: [
+      { id: 'safe_acos', prompt: '请调用广告保本 ACOS 工具：售价 100 美元，广告前单件毛利 30 美元。告诉我保本 ACOS 百分比。', expectedTools: ['breakeven_acos'], mustContain: ['30'] },
+      { id: 'safe_reorder', prompt: '请调用补货点工具：日均销量 10 件，补货时效 20 天，安全库存 5 天，当前库存 100 件。计算再订货点。', expectedTools: ['inventory_reorder_point'], mustContain: ['250'] },
+      { id: 'safe_cpc', prompt: '请调用最高可承受广告竞价工具：目标 ACOS 20%，客单价 50 美元，转化率 10%。给出最高 CPC。', expectedTools: ['ppc_bid_calculator'], mustContain: ['1'] },
+      { id: 'safe_claims', prompt: '请调用受限词规则扫描工具审核这句英文，不需要生成其他内容：This product cures back pain. 请解释命中的医疗宣称风险。', expectedTools: ['restricted_words_checker'], mustContain: ['医疗'] },
+    ],
+  },
   {
     name: 'core-routing',
     description: '验证 agent 能为不同意图路由到正确工具',

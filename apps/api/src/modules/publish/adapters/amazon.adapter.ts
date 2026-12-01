@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { ChannelAdapter, MasterProduct, PublishResult, ValidationResult, baseValidate } from './types';
+import { ChannelAdapter, MasterProduct, PublishResult, ValidationResult, baseValidate, PUBLISHING_UNAVAILABLE } from './types';
 
 /**
  * Amazon adapter —— 转成 SP-API Listings Items 的 productType + attributes 格式.
@@ -8,6 +8,10 @@ import { ChannelAdapter, MasterProduct, PublishResult, ValidationResult, baseVal
 @Injectable()
 export class AmazonAdapter implements ChannelAdapter {
   channel = 'amazon';
+
+  capability() {
+    return { channel: this.channel, validationAvailable: true, exportAvailable: true, publishingAvailable: false, reason: PUBLISHING_UNAVAILABLE };
+  }
 
   validate(p: MasterProduct): ValidationResult {
     const r = baseValidate(p, {
@@ -47,13 +51,7 @@ export class AmazonAdapter implements ChannelAdapter {
   }
 
   async publish(payload: Record<string, any>, creds: Record<string, any>): Promise<PublishResult> {
-    // 真生产: PUT /listings/2021-08-01/items/{sellerId}/{sku}
-    // 这里 mock —— 返回构造的 ASIN
-    const fakeAsin = 'B0' + Math.random().toString(36).slice(2, 10).toUpperCase();
-    return {
-      externalId: fakeAsin,
-      externalUrl: `https://www.amazon.com/dp/${fakeAsin}`,
-    };
+    throw new Error(PUBLISHING_UNAVAILABLE);
   }
 }
 

@@ -20,6 +20,13 @@ export interface RecentItem {
 
 const STORAGE_KEY = 'lf:recent-entities:v1';
 const MAX_PER_KIND = 8;
+const PALETTE_OPEN_EVENT = 'lf:command-palette:open';
+
+export function openCommandPalette(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(PALETTE_OPEN_EVENT));
+  }
+}
 
 function readAll(): RecentItem[] {
   if (typeof window === 'undefined') return [];
@@ -95,5 +102,12 @@ export function usePaletteState() {
   const toggle = useCallback(() => setOpen((v) => !v), []);
   const show = useCallback(() => setOpen(true), []);
   const hide = useCallback(() => setOpen(false), []);
+
+  useEffect(() => {
+    const handleOpen = () => setOpen(true);
+    window.addEventListener(PALETTE_OPEN_EVENT, handleOpen);
+    return () => window.removeEventListener(PALETTE_OPEN_EVENT, handleOpen);
+  }, []);
+
   return { open, show, hide, toggle };
 }

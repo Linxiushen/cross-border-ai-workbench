@@ -1,9 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { api } from '@/lib/api';
 import { DynamicChartFallback } from '@/components/skeletons/chart-skeleton';
+import { LoadError } from '@/components/ui/load-error';
+import { friendlyError } from '@/lib/error-message';
 
 /**
  * /settings/analytics — 用户数据分析页。
@@ -54,28 +56,40 @@ export default function AnalyticsPage() {
   const [features, setFeatures] = useState<any[]>([]);
   const [latency, setLatency] = useState<any[]>([]);
   const [revenue, setRevenue] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  useEffect(() => {
-    Promise.all([
-      api.analyticsSummary(),
-      api.analyticsAgentTrend(14),
-      api.analyticsFeatures(30),
-      api.analyticsLatency(14),
-      api.analyticsRevenue(30),
-    ]).then(([s, t, f, l, r]) => {
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [s, t, f, l, r] = await Promise.all([
+        api.analyticsSummary(),
+        api.analyticsAgentTrend(14),
+        api.analyticsFeatures(30),
+        api.analyticsLatency(14),
+        api.analyticsRevenue(30),
+      ]);
       setSummary(s); setTrend(t as any); setFeatures(f as any); setLatency(l as any); setRevenue(r as any);
-    });
+    } catch (error) {
+      setLoadError(friendlyError(error));
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  if (!summary) return <main className="px-10 py-12 text-ink-400">加载中…</main>;
+  useEffect(() => { void refresh(); }, [refresh]);
 
   return (
     <main className="px-4 sm:px-6 lg:px-10 py-8 lg:py-12 max-w-6xl mx-auto">
       <div className="mb-10">
-        <h1 className="font-serif text-3xl text-ink-900">数据分析</h1>
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 font-semibold">数据分析</h1>
         <p className="text-ink-500 mt-2">14–30 天用量、收入、性能</p>
       </div>
 
+      {loading ? <p role="status" className="py-12 text-sm text-ink-400">正在加载数据分析…</p> : loadError ? (
+        <LoadError title="数据分析加载失败" message={loadError} onRetry={() => void refresh()} />
+      ) : summary && <>
       {/* KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-8">
         <Kpi label="积分余额" value={summary.balance.toLocaleString()} color="text-claude-600" />
@@ -116,6 +130,7 @@ export default function AnalyticsPage() {
         当前从 PostgreSQL 聚合（适合 &lt; 10K events/day）。生产规模 &gt; 1M events/day 建议接 ClickHouse，
         ETL 从 PG audit_log + image_jobs + payment_orders 推送过去。Schema 见 PRD §6.7。
       </div>
+      </>}
     </main>
   );
 }

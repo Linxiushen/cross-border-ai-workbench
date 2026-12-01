@@ -44,7 +44,7 @@ export class WorkflowSignalBus {
   /** Deliver an external event into one or more runs waiting on `eventKey`. */
   async event(tenantId: string, eventKey: string, payload: any, source: string | null) {
     const tokens = await this.prisma.workflowWaitToken.findMany({
-      where: { tenantId, tokenKey: eventKey, resolved: false },
+      where: { tenantId, tokenKey: eventKey, resolved: false, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
       take: 200,
     });
     if (tokens.length === 0) {
@@ -52,12 +52,12 @@ export class WorkflowSignalBus {
       return { delivered: 0 };
     }
     let delivered = 0;
-    for (const t of tokens) {
+    for (const runId of new Set(tokens.map((t) => t.runId))) {
       try {
-        await this.emit(tenantId, t.runId, 'event', eventKey, payload, source);
+        await this.emit(tenantId, runId, 'event', eventKey, payload, source);
         delivered++;
       } catch (e: any) {
-        this.logger.warn(`event delivery to run=${t.runId} failed: ${e?.message ?? e}`);
+        this.logger.warn(`event delivery to run=${runId} failed`);
       }
     }
     return { delivered };
@@ -105,22 +105,62 @@ export class WorkflowSignalBus {
   }
 
   /** Promise that resolves on the first signal of the given kinds (or any if undefined). */
-  waitFor(runId: string, kinds?: Array<'cancel' | 'pause' | 'resume' | 'event'>, timeoutMs?: number, eventKey?: string): Promise<{ kind: string; eventKey: string | null; payload: any }> {
+  waitFor(runId: string, kinds?: Array<'cancel' | 'pause' | 'resume' | 'event'>, timeoutMs?: number, eventKey?: string, signal?: AbortSignal, since?: Date): Promise<{ kind: string; eventKey: string | null; payload: any }> {
     return new Promise((resolve, reject) => {
-      let timer: NodeJS.Timeout | null = null;
-      const unsub = this.subscribe(runId, (s) => {
-        if (kinds && !kinds.includes(s.kind as any)) return;
-        if (eventKey && s.eventKey !== eventKey) return;
+      let settled = false;
+      let timer: NodeJS.Timeout | undefined;
+      let pollTimer: NodeJS.Timeout | undefined;
+      let unsub = () => {};
+      const cleanup = () => {
         if (timer) clearTimeout(timer);
+        if (pollTimer) clearTimeout(pollTimer);
         unsub();
+        signal?.removeEventListener('abort', abort);
+      };
+      const fail = (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error);
+      };
+      const abort = () => fail(signal?.reason ?? new Error('signal wait canceled'));
+      const receive = (s: { kind: string; eventKey: string | null; payload: any }) => {
+        if (settled) return;
+        if (kinds && !kinds.includes(s.kind as any)) return;
+        // Event-key filtering must not discard a run-wide cancel/pause signal.
+        if (eventKey && s.kind === 'event' && s.eventKey !== eventKey) return;
+        settled = true;
+        cleanup();
         resolve(s);
-      });
+      };
+      unsub = this.subscribe(runId, receive);
+      signal?.addEventListener('abort', abort, { once: true });
+      if (signal?.aborted) { abort(); return; }
       if (timeoutMs && timeoutMs > 0) {
-        timer = setTimeout(() => {
-          unsub();
-          reject(new Error('signal wait timed out'));
-        }, timeoutMs);
+        timer = setTimeout(() => fail(new Error('signal wait timed out')), timeoutMs);
       }
+      // Subscribe before reading persisted signals to close the creation /
+      // subscription gap. Non-overlapping polls also observe other API processes.
+      const poll = async () => {
+        try {
+          const pending = await this.prisma.workflowSignal.findFirst({
+            where: {
+              runId, consumed: false,
+              ...(kinds ? { kind: { in: kinds } } : {}),
+              ...(since ? { createdAt: { gte: since } } : {}),
+              ...(eventKey ? { OR: [{ kind: { not: 'event' as const } }, { kind: 'event' as const, eventKey }] } : {}),
+            },
+            orderBy: { createdAt: 'asc' },
+          });
+          if (pending) receive(pending);
+        } catch {
+          // A transient DB failure does not destroy the local fast path or extend
+          // the deadline. The next poll can recover while this waiter is active.
+        } finally {
+          if (!settled) pollTimer = setTimeout(() => { void poll(); }, 1_000);
+        }
+      };
+      void poll();
     });
   }
 

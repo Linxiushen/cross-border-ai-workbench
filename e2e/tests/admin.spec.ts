@@ -11,7 +11,7 @@
  *   - A non-admin user is forbidden from /admin/kpi (defense in depth)
  */
 
-import { expect, test } from '@playwright/test';
+import { expect, test } from './_fixtures';
 import {
   ADMIN_EMAIL,
   ADMIN_PASSWORD,

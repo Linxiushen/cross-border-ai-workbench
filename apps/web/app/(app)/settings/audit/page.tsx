@@ -1,7 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { LoadError } from '@/components/ui/load-error';
+import { friendlyError } from '@/lib/error-message';
 
 interface AuditEntry {
   id: string;
@@ -16,19 +18,30 @@ interface AuditEntry {
 export default function AuditPage() {
   const [items, setItems] = useState<AuditEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  useEffect(() => {
-    api.listAudit().then((r) => setItems(r.items as any)).finally(() => setLoading(false));
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const result = await api.listAudit();
+      setItems(result.items as AuditEntry[]);
+    } catch (error) {
+      setLoadError(friendlyError(error));
+    } finally {
+      setLoading(false);
+    }
   }, []);
+  useEffect(() => { void refresh(); }, [refresh]);
 
   return (
     <main className="px-4 sm:px-6 lg:px-10 py-8 lg:py-12 max-w-5xl mx-auto">
       <div className="mb-10">
-        <h1 className="font-serif text-3xl text-ink-900">审计日志</h1>
+        <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 font-semibold">审计日志</h1>
         <p className="text-ink-500 mt-2">本租户所有写操作的不可篡改记录（保留 90 天）</p>
       </div>
 
-      <div className="bg-white border border-cream-400 rounded-2xl overflow-hidden">
+      {loadError ? <LoadError title="审计日志加载失败" message={loadError} onRetry={() => void refresh()} /> : <div className="bg-white border border-cream-400 rounded-2xl overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-cream-100 border-b border-cream-300">
             <tr className="text-ink-500">
@@ -46,7 +59,7 @@ export default function AuditPage() {
             {!loading && items.length === 0 && (
               <tr><td colSpan={5} className="px-4 py-10 text-center text-ink-400">还没有审计记录</td></tr>
             )}
-            {items.map((e) => (
+            {!loading && items.map((e) => (
               <tr key={e.id} className="border-b border-cream-200 hover:bg-cream-50">
                 <td className="px-4 py-2.5 text-ink-600 whitespace-nowrap text-xs font-mono">
                   {new Date(e.createdAt).toLocaleString('zh-CN')}
@@ -69,7 +82,7 @@ export default function AuditPage() {
             ))}
           </tbody>
         </table>
-      </div>
+      </div>}
     </main>
   );
 }

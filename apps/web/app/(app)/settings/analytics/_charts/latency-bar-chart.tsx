@@ -26,23 +26,24 @@ export function LatencyBarChart({ data }: { data: LatencyDatum[] }) {
   return (
     <ResponsiveContainer width="100%" height={240}>
       <BarChart data={data} layout="vertical">
-        <CartesianGrid stroke="#EDE9DF" strokeDasharray="3 3" />
-        <XAxis type="number" stroke="#8A857F" fontSize={11} unit="ms" />
+        <CartesianGrid stroke="rgb(var(--border))" strokeDasharray="3 3" />
+        <XAxis type="number" stroke="rgb(var(--fg-muted))" fontSize={11} unit="ms" />
         <YAxis
           dataKey="feature"
           type="category"
-          stroke="#8A857F"
+          stroke="rgb(var(--fg-muted))"
           fontSize={11}
           width={140}
         />
         <Tooltip
           contentStyle={{
-            background: '#FAF9F5',
-            border: '1px solid #E5E0D5',
+            background: 'rgb(var(--bg-elev))',
+            color: 'rgb(var(--fg))',
+            border: '1px solid rgb(var(--border))',
             borderRadius: 8,
           }}
         />
-        <Bar dataKey="p95_ms" fill="#CC785C" name="P95 (ms)" />
+        <Bar dataKey="p95_ms" fill="#9383BC" name="P95 (ms)" />
       </BarChart>
     </ResponsiveContainer>
   );

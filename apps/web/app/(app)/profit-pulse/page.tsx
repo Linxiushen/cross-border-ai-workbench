@@ -1,8 +1,10 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { getToken } from '@/lib/api';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { request } from '@/lib/api';
+import { createLatestRequestGuard, isAbortError } from '@/lib/latest-request';
 import { toast } from '@/components/ui/toast';
+import { LoadError } from '@/components/ui/load-error';
 import { Sheet } from '@/components/ui/sheet';
 import { TableCardStack, type TableCardStackColumn } from '@/components/ui/table-card-stack';
 import { EmptyState as UiEmptyState, EmptyInbox } from '@/components/ui/empty-state';
@@ -47,6 +49,11 @@ interface SkuDetail {
   narrative: string | null;
 }
 
+type SkuListResponse = { rows?: Snapshot[] };
+type AnomalyListResponse = { items?: Anomaly[] };
+type RollupResponse = { snapshotsWritten?: number; anomaliesFound?: number };
+type ExplainResponse = { narrative: string };
+
 const PERIOD_LABEL: Record<Period, string> = { d: '按天', w: '按周', m: '按月' };
 const DIM_LABEL: Record<Anomaly['dimension'], string> = {
   margin: '利润率',
@@ -77,104 +84,121 @@ function ProfitPulseInner() {
   // Surface that mixed-trust state to the user.
   const [provenance, setProvenance] = useState<Provenance | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [rolling, setRolling] = useState(false);
   const [drawer, setDrawer] = useState<SkuDetail | null>(null);
   const [drawerLoading, setDrawerLoading] = useState(false);
   const [sort, setSort] = useState<'marginPct' | 'netProfitCents' | 'revenueCents' | 'adSpendCents'>('netProfitCents');
   const [dir, setDir] = useState<'asc' | 'desc'>('desc');
-
-  const headers = useMemo(() => {
-    const t = getToken();
-    return t ? { Authorization: `Bearer ${t}` } : ({} as Record<string, string>);
-  }, []);
+  const loadRequests = useRef(createLatestRequestGuard());
+  const drawerRequests = useRef(createLatestRequestGuard());
 
   const load = useCallback(async () => {
+    const ticket = loadRequests.current.begin();
     setLoading(true);
+    setLoadError(null);
     try {
       const [s, a] = await Promise.all([
-        fetch(`/api/v1/profit-pulse/skus?period=${period}&sort=${sort}&dir=${dir}&pageSize=100`, {
-          headers,
-        }).then((r) => (r.ok ? r.json() : { rows: [] })),
-        fetch(`/api/v1/profit-pulse/anomalies`, { headers }).then((r) =>
-          r.ok ? r.json() : { items: [] },
+        request<SkuListResponse>(
+          `/profit-pulse/skus?period=${period}&sort=${sort}&dir=${dir}&pageSize=100`,
+          { signal: ticket.signal },
         ),
+        request<AnomalyListResponse>('/profit-pulse/anomalies', { signal: ticket.signal }),
       ]);
+      if (!loadRequests.current.isCurrent(ticket)) return;
       setRows(s.rows ?? []);
       setAnomalies(a.items ?? []);
       // worst provenance across the two payloads drives the banner
       const sp = extractProvenance(s);
       const ap = extractProvenance(a);
       setProvenance(sp ?? ap ?? null);
-    } catch (e: any) {
-      toast.error(`加载失败: ${e?.message ?? e}`);
+    } catch (error) {
+      if (loadRequests.current.isCurrent(ticket) && !isAbortError(error)) {
+        const message = error instanceof Error ? error.message : String(error);
+        setLoadError(message);
+        toast.error(`加载失败: ${message}`);
+      }
     } finally {
-      setLoading(false);
+      if (loadRequests.current.isCurrent(ticket)) setLoading(false);
+      loadRequests.current.finish(ticket);
     }
-  }, [period, sort, dir, headers]);
+  }, [period, sort, dir]);
 
   useEffect(() => {
-    load();
+    void load();
+    return () => loadRequests.current.cancel();
   }, [load]);
+
+  const closeDrawer = useCallback(() => {
+    drawerRequests.current.cancel();
+    setDrawerLoading(false);
+    setDrawer(null);
+  }, []);
+
+  useEffect(() => {
+    closeDrawer();
+  }, [period, closeDrawer]);
+
+  useEffect(() => () => drawerRequests.current.cancel(), []);
 
   const runRollup = useCallback(async () => {
     setRolling(true);
     try {
-      const r = await fetch('/api/v1/profit-pulse/rollup/run', {
+      const result = await request<RollupResponse>('/profit-pulse/rollup/run', {
         method: 'POST',
-        headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ period }),
       });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const j = await r.json();
-      toast.success(`聚合完成: +${j.snapshotsWritten ?? 0} snapshots / ${j.anomaliesFound ?? 0} 异常`);
+      toast.success(`聚合完成: +${result.snapshotsWritten ?? 0} snapshots / ${result.anomaliesFound ?? 0} 异常`);
       await load();
     } catch (e: any) {
       toast.error(`聚合失败: ${e?.message ?? e}`);
     } finally {
       setRolling(false);
     }
-  }, [period, headers, load]);
+  }, [period, load]);
 
   const openSku = useCallback(
     async (sku: string) => {
+      const ticket = drawerRequests.current.begin();
       setDrawerLoading(true);
       setDrawer({ sku, period, snapshots: [], latestAnomaly: null, narrative: null });
       try {
-        const r = await fetch(`/api/v1/profit-pulse/skus/${encodeURIComponent(sku)}?period=${period}`, {
-          headers,
-        });
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const j = (await r.json()) as SkuDetail;
-        setDrawer(j);
-      } catch (e: any) {
-        toast.error(`获取详情失败: ${e?.message ?? e}`);
-        setDrawer(null);
+        const detail = await request<SkuDetail>(
+          `/profit-pulse/skus/${encodeURIComponent(sku)}?period=${period}`,
+          { signal: ticket.signal },
+        );
+        if (drawerRequests.current.isCurrent(ticket)) setDrawer(detail);
+      } catch (error) {
+        if (drawerRequests.current.isCurrent(ticket) && !isAbortError(error)) {
+          toast.error(`获取详情失败: ${error instanceof Error ? error.message : String(error)}`);
+          setDrawer(null);
+        }
       } finally {
-        setDrawerLoading(false);
+        if (drawerRequests.current.isCurrent(ticket)) setDrawerLoading(false);
+        drawerRequests.current.finish(ticket);
       }
     },
-    [period, headers],
+    [period],
   );
 
   const explainAnomaly = useCallback(
     async (a: Anomaly) => {
       try {
-        const r = await fetch(`/api/v1/profit-pulse/anomalies/${a.id}/explain`, {
+        const result = await request<ExplainResponse>(`/profit-pulse/anomalies/${a.id}/explain`, {
           method: 'POST',
-          headers,
         });
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const j = await r.json();
         toast.success('已重新生成诊断');
-        if (drawer && drawer.sku === a.sku) {
-          setDrawer({ ...drawer, narrative: j.narrative, latestAnomaly: { ...a, narrative: j.narrative } });
-        }
-        setAnomalies((prev) => prev.map((x) => (x.id === a.id ? { ...x, narrative: j.narrative } : x)));
+        setDrawer((current) =>
+          current?.sku === a.sku
+            ? { ...current, narrative: result.narrative, latestAnomaly: { ...a, narrative: result.narrative } }
+            : current,
+        );
+        setAnomalies((prev) => prev.map((x) => (x.id === a.id ? { ...x, narrative: result.narrative } : x)));
       } catch (e: any) {
         toast.error(`生成失败: ${e?.message ?? e}`);
       }
     },
-    [drawer, headers],
+    [],
   );
 
   // KPI summary across visible rows + week-over-week delta (synthesized from top-tier rows)
@@ -275,7 +299,7 @@ function ProfitPulseInner() {
           <div className="text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange mb-2">
             Profit Pulse
           </div>
-          <h1 className="font-serif text-3xl text-ink-900 tracking-tightish">利润脉搏</h1>
+          <h1 className="font-sans text-2xl sm:text-[28px] sm:leading-9 text-ink-900 tracking-tightish font-semibold">利润脉搏</h1>
           <p className="text-ink-500 mt-2 text-sm leading-relaxed">
             按 SKU × 周期聚合真利润 (营收 − COGS − 平台费 − 广告 − 退款), z-score 检测异常, LLM 写诊断
           </p>
@@ -391,6 +415,9 @@ function ProfitPulseInner() {
       </div>
 
       {/* SKU table */}
+      {loadError && (
+        <LoadError title="利润数据加载失败" message={loadError} onRetry={() => void load()} />
+      )}
       <div className="bg-white border border-cream-400 rounded-2xl overflow-hidden">
         <div className="px-5 py-3 border-b border-cream-200 flex items-center justify-between gap-2 flex-wrap">
           <h2 className="font-serif text-base text-ink-900">SKU 利润 · {PERIOD_LABEL[period]}</h2>
@@ -432,7 +459,7 @@ function ProfitPulseInner() {
           detail={drawer}
           loading={drawerLoading}
           anomalyByKey={anomalyByKey}
-          onClose={() => setDrawer(null)}
+          onClose={closeDrawer}
           onExplain={explainAnomaly}
         />
       )}
@@ -883,15 +910,15 @@ function NetProfitLineChart({
             y={padT}
             width={Math.max(0, W - padR - xOf(fcStartIdx + 0.5))}
             height={innerH}
-            fill="#FBE7DC"
+            fill="#D1FAE8"
             opacity={0.35}
           />
         )}
         {/* actual */}
         <path d={actualPath} fill="none" stroke="#3D3935" strokeWidth="2" strokeLinejoin="round" />
         {/* forecast */}
-        {connector && <path d={connector} fill="none" stroke="#CC785C" strokeWidth="2" strokeDasharray="3 3" />}
-        <path d={fcPath} fill="none" stroke="#CC785C" strokeWidth="2" strokeDasharray="3 3" />
+        {connector && <path d={connector} fill="none" stroke="#9383BC" strokeWidth="2" strokeDasharray="3 3" />}
+        <path d={fcPath} fill="none" stroke="#9383BC" strokeWidth="2" strokeDasharray="3 3" />
 
         {/* actual points + anomaly badges */}
         {series.map((s, i) => {
@@ -924,7 +951,7 @@ function NetProfitLineChart({
         {forecast.map((v, j) => {
           const i = fcStartIdx + 1 + j;
           return (
-            <circle key={j} cx={xOf(i)} cy={yOf(v)} r={1.5} fill="#CC785C">
+            <circle key={j} cx={xOf(i)} cy={yOf(v)} r={1.5} fill="#9383BC">
               <title>{`+${j + 1} 预测: ${fmtMoney(v)}`}</title>
             </circle>
           );

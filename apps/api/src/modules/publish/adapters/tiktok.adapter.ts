@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { ChannelAdapter, MasterProduct, PublishResult, ValidationResult, baseValidate } from './types';
+import { ChannelAdapter, MasterProduct, PublishResult, ValidationResult, baseValidate, PUBLISHING_UNAVAILABLE } from './types';
 
 /**
  * TikTok Shop adapter —— 转成 TikTok Shop API product/save 格式.
@@ -8,6 +8,10 @@ import { ChannelAdapter, MasterProduct, PublishResult, ValidationResult, baseVal
 @Injectable()
 export class TikTokAdapter implements ChannelAdapter {
   channel = 'tiktok';
+
+  capability() {
+    return { channel: this.channel, validationAvailable: true, exportAvailable: true, publishingAvailable: false, reason: PUBLISHING_UNAVAILABLE };
+  }
 
   validate(p: MasterProduct): ValidationResult {
     const r = baseValidate(p, {
@@ -48,8 +52,7 @@ export class TikTokAdapter implements ChannelAdapter {
 
   async publish(payload: Record<string, any>, creds: Record<string, any>): Promise<PublishResult> {
     // 真生产: POST /product/202309/products （需 TikTok Shop access_token + shop_cipher 签名）
-    const id = Math.random().toString().slice(2, 14);
-    return { externalId: id, externalUrl: `https://shop.tiktok.com/view/product/${id}` };
+    throw new Error(PUBLISHING_UNAVAILABLE);
   }
 }
 

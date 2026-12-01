@@ -3,14 +3,14 @@
 import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { ArrowRight, Bot, Compass, FileText, Sparkles, Workflow } from 'lucide-react';
 import { FEATURES } from '@linkfox/shared';
 import { OnboardingChecklist } from '@/components/onboarding/onboarding-checklist';
-import { OnboardingBanner } from '@/components/onboarding/onboarding-banner';
 import { PageContainer, PageHeader, SectionTitle, Chip } from '@/components/ui/primitives';
-import { MetricCard, MetricGrid } from '@/components/ui/metric-card';
 import { EmptyState, EmptyInbox } from '@/components/ui/empty-state';
 import { SkeletonText } from '@/components/ui/skeleton';
 import { getToken } from '@/lib/api';
+import { cn } from '@/lib/cn';
 
 const CATEGORY_LABEL: Record<string, string> = {
   product: '商品',
@@ -24,11 +24,13 @@ const CATEGORY_TONE: Record<string, 'orange' | 'success' | 'warn' | 'neutral'> =
   video: 'warn',
   creative: 'success',
 };
+const CATEGORY_SURFACE: Record<string, string> = { product: 'tone-peach', model: 'tone-lavender', video: 'tone-butter', creative: 'tone-mint' };
 
 type CostBucket = { day: string; costUsd: number; tokensIn: number; tokensOut: number; runs: number };
 type Balance = { credits?: number; monthlySpendUsd?: number };
 type QueueStats = { by_status?: Record<string, number>; total?: number };
 type QueueMetricState = 'loading' | 'available' | 'restricted' | 'unavailable';
+type ResourceMetricState = 'loading' | 'available' | 'unavailable';
 
 async function jget<T>(path: string): Promise<T | null> {
   const token = getToken();
@@ -54,6 +56,8 @@ function Inner() {
   const t = useTranslations('dashboard');
   const [series, setSeries] = useState<CostBucket[] | null>(null);
   const [balance, setBalance] = useState<Balance | null>(null);
+  const [seriesMetricState, setSeriesMetricState] = useState<ResourceMetricState>('loading');
+  const [balanceMetricState, setBalanceMetricState] = useState<ResourceMetricState>('loading');
   const [queueStats, setQueueStats] = useState<QueueStats | null>(null);
   const [queueMetricState, setQueueMetricState] = useState<QueueMetricState>('loading');
   const [integrations, setIntegrations] = useState<Record<string, boolean | 'unknown'>>({
@@ -74,6 +78,8 @@ function Inner() {
     ]);
     setSeries(s);
     setBalance(b);
+    setSeriesMetricState(s ? 'available' : 'unavailable');
+    setBalanceMetricState(b ? 'available' : 'unavailable');
     setQueueStats(q);
     setQueueMetricState(
       me?.isAdmin === true ? (q ? 'available' : 'unavailable') : me ? 'restricted' : 'unavailable',
@@ -84,8 +90,8 @@ function Inner() {
       jget<any[]>('/api/v1/tiktok/shops'),
     ]);
     setIntegrations({
-      amazon: Array.isArray(amz) && amz.length > 0,
-      tiktok: Array.isArray(tt) && tt.length > 0,
+      amazon: amz === null ? 'unknown' : amz.length > 0,
+      tiktok: tt === null ? 'unknown' : tt.length > 0,
       stripe: typeof window !== 'undefined' && (window as any).__STRIPE_OK__ !== undefined ? !!(window as any).__STRIPE_OK__ : 'unknown',
       anthropic: 'unknown',
     });
@@ -124,114 +130,146 @@ function Inner() {
     <PageContainer width="wide">
       <PageHeader eyebrow="Workspace" title={t('welcome')} subtitle={t('subtitle')} />
 
-      <OnboardingBanner />
-
-      {/* ─── Hero metric tiles ─── */}
-      <MetricGrid className="mt-2" aria-label="本周关键指标">
-        <MetricCard
-          label="本周成本"
-          value={`$${kpis.cost.toFixed(2)}`}
-          delta={weeklyDelta}
-          loading={series === null}
-        />
-        <MetricCard
-          label="Agent 运行"
-          value={kpis.runs.toLocaleString()}
-          supporting={`${kpis.tokens.toLocaleString()} tokens`}
-          loading={series === null}
-        />
-        <MetricCard
-          label="积分余额"
-          value={balance?.credits != null ? balance.credits.toLocaleString() : '—'}
-          supporting={balance?.monthlySpendUsd != null ? `本月 $${balance.monthlySpendUsd.toFixed(2)}` : undefined}
-          loading={balance === null}
-        />
-        <MetricCard
-          label="任务失败"
-          value={queueMetricState === 'available' ? kpis.jobFailures.toLocaleString() : '—'}
-          supporting={
-            queueMetricState === 'restricted' ? (
-              '管理员可查看'
-            ) : queueMetricState === 'unavailable' ? (
-              '暂时无法读取'
-            ) : kpis.jobFailures > 0 ? (
-              <Link href="/admin/queues" className="hover:text-claude-orange">
-                查看队列 →
-              </Link>
-            ) : (
-              '✨ 一切正常'
-            )
-          }
-          tone={queueMetricState === 'available' && kpis.jobFailures > 0 ? 'warning' : 'default'}
-          loading={queueMetricState === 'loading'}
-        />
-      </MetricGrid>
-
-      {/* ─── Integrations row ─── */}
-      <section className="mt-6">
-        <div className="bg-white border border-cream-400/60 rounded-2xl p-5">
-          <div className="flex items-baseline justify-between mb-4">
-            <h2 className="font-serif text-base text-ink-900 tracking-tightish">集成状态</h2>
-            <Link
-              href="/settings/integrations"
-              className="text-xs text-claude-orange hover:underline"
-            >
-              管理 →
+      <section aria-labelledby="dashboard-status">
+        <SectionTitle
+          title={<span id="dashboard-status">当前状态</span>}
+          hint="近 7 天运行、成本与账户可用性"
+          actions={(
+            <Link href="/traces" className="inline-flex items-center gap-1 text-xs text-ink-500 hover:text-ink-900">
+              查看运行记录 <ArrowRight size={13} aria-hidden />
             </Link>
+          )}
+        />
+        <div>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatusMetric
+              label="本周成本"
+              surface="tone-lavender"
+              value={seriesMetricState === 'available' ? `$${kpis.cost.toFixed(2)}` : '—'}
+              delta={weeklyDelta}
+              supporting={seriesMetricState === 'unavailable' ? '暂时无法读取' : undefined}
+              loading={seriesMetricState === 'loading'}
+            />
+            <StatusMetric
+              label="Agent 运行"
+              surface="tone-mint"
+              value={seriesMetricState === 'available' ? kpis.runs.toLocaleString() : '—'}
+              supporting={
+                seriesMetricState === 'available'
+                  ? `${kpis.tokens.toLocaleString()} tokens`
+                  : seriesMetricState === 'unavailable'
+                    ? '暂时无法读取'
+                    : undefined
+              }
+              loading={seriesMetricState === 'loading'}
+            />
+            <StatusMetric
+              label="积分余额"
+              surface="tone-butter"
+              value={
+                balanceMetricState === 'available' && balance?.credits != null
+                  ? balance.credits.toLocaleString()
+                  : '—'
+              }
+              supporting={
+                balanceMetricState === 'unavailable'
+                  ? '暂时无法读取'
+                  : balance?.monthlySpendUsd != null
+                    ? `本月 $${balance.monthlySpendUsd.toFixed(2)}`
+                    : undefined
+              }
+              loading={balanceMetricState === 'loading'}
+            />
+            <StatusMetric
+              label="任务异常"
+              surface="tone-peach"
+              value={queueMetricState === 'available' ? kpis.jobFailures.toLocaleString() : '—'}
+              supporting={
+                queueMetricState === 'restricted' ? (
+                  '管理员可查看'
+                ) : queueMetricState === 'unavailable' ? (
+                  '暂时无法读取'
+                ) : kpis.jobFailures > 0 ? (
+                  <Link href="/admin/queues" className="hover:text-amber-800">
+                    查看队列
+                  </Link>
+                ) : (
+                  '运行正常'
+                )
+              }
+              tone={queueMetricState === 'available' && kpis.jobFailures > 0 ? 'warning' : 'default'}
+              loading={queueMetricState === 'loading'}
+            />
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        </div>
+      </section>
+
+      <div className="mt-8 grid gap-8 lg:grid-cols-[minmax(0,3fr)_minmax(18rem,2fr)]">
+        <section>
+          <SectionTitle title="快速开始" hint="直接进入最常用的工作流" />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <QuickAction
+              href="/chat"
+              title="发起 Agent 对话"
+              desc="自然语言驱动 30+ 工具"
+              icon={<Sparkles size={16} aria-hidden />}
+            />
+            <QuickAction
+              href="/opportunity-finder/new"
+              title="提交选品扫描"
+              desc="种子词 → 4 维评分 niche"
+              icon={<Compass size={16} aria-hidden />}
+            />
+            <QuickAction
+              href="/listing-studio"
+              title="生成 Listing"
+              desc="AI 草稿 + 合规审计"
+              icon={<FileText size={16} aria-hidden />}
+            />
+            <QuickAction
+              href="/workflow-engine"
+              title="编排工作流"
+              desc="拖拽 DAG · 31 节点"
+              icon={<Workflow size={16} aria-hidden />}
+            />
+          </div>
+        </section>
+
+        <section>
+          <SectionTitle
+            title="集成与连接"
+            hint="核心渠道的实时可用状态"
+            actions={(
+              <Link href="/settings/integrations" className="inline-flex items-center gap-1 text-xs text-ink-500 hover:text-ink-900">
+                管理 <ArrowRight size={13} aria-hidden />
+              </Link>
+            )}
+          />
+          <div className="material-card space-y-1 p-3">
             <IntegrationPill label="Amazon" status={integrations.amazon} href="/settings/integrations" />
             <IntegrationPill label="TikTok Shop" status={integrations.tiktok} href="/settings/integrations" />
             <IntegrationPill label="Stripe" status={integrations.stripe} href="/settings/subscription" />
             <IntegrationPill label="AI 大模型" status={integrations.anthropic} href="/settings/byok" />
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
 
-      {/* ─── Quick actions grid ─── */}
-      <section className="mt-6">
-        <SectionTitle title="快速操作" hint="一键开始最常用流程" />
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <QuickAction
-            href="/chat"
-            title="发起 Agent 对话"
-            desc="自然语言驱动 30+ 工具"
-            icon={<IconSpark />}
-          />
-          <QuickAction
-            href="/opportunity-finder/new"
-            title="提交选品扫描"
-            desc="种子词 → 4 维评分 niche"
-            icon={<IconCompass />}
-          />
-          <QuickAction
-            href="/listing-studio"
-            title="生成 Listing"
-            desc="AI 草稿 + 合规审计"
-            icon={<IconPen />}
-          />
-          <QuickAction
-            href="/workflow-engine"
-            title="编排工作流"
-            desc="拖拽 DAG · 31 节点"
-            icon={<IconFlow />}
-          />
-        </div>
-      </section>
+      <div className="mt-8">
+        <OnboardingChecklist />
+      </div>
 
-      <OnboardingChecklist />
-
-      {/* ─── Weekly recap + Suggestions ─── */}
-      <section className="mt-10 grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <div className="lg:col-span-2 bg-white border border-cream-400/60 rounded-2xl p-5">
-          <div className="flex items-baseline justify-between mb-4">
-            <h2 className="font-serif text-base text-ink-900 tracking-tightish">本周回顾</h2>
-            <span className="text-[10px] uppercase tracking-eyebrow text-ink-400">
-              最近 7 天
-            </span>
-          </div>
-          {series === null ? (
+      <section className="material-card grid overflow-hidden p-3 lg:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
+        <div className="p-3 sm:p-5">
+          <SectionTitle title="本周回顾" hint="最近 7 天" />
+          {seriesMetricState === 'loading' ? (
             <SkeletonText lines={4} />
+          ) : seriesMetricState === 'unavailable' || series === null ? (
+            <EmptyState
+              variant="compact"
+              icon={<EmptyInbox />}
+              title="本周数据暂时无法读取"
+              description="刷新页面后重试"
+            />
           ) : series.length === 0 ? (
             <EmptyState
               variant="compact"
@@ -258,8 +296,24 @@ function Inner() {
               />
               <RecapRow
                 label="任务队列异常"
-                value={kpis.jobFailures > 0 ? `${kpis.jobFailures} 个待处理` : '✨ 0 个'}
-                accent={kpis.jobFailures > 0 ? 'warn' : 'positive'}
+                value={
+                  queueMetricState === 'available'
+                    ? kpis.jobFailures > 0
+                      ? `${kpis.jobFailures} 个待处理`
+                      : '0 个'
+                    : queueMetricState === 'restricted'
+                      ? '管理员可查看'
+                      : queueMetricState === 'loading'
+                        ? '加载中'
+                        : '暂时无法读取'
+                }
+                accent={
+                  queueMetricState === 'available'
+                    ? kpis.jobFailures > 0
+                      ? 'warn'
+                      : 'positive'
+                    : 'neutral'
+                }
               />
               <li className="flex items-center justify-between pt-2 border-t border-cream-200 mt-2">
                 <span className="text-ink-500">完整时间线</span>
@@ -271,11 +325,9 @@ function Inner() {
           )}
         </div>
 
-        <div className="bg-white border border-cream-400/60 rounded-2xl p-5">
-          <div className="flex items-baseline justify-between mb-4">
-            <h2 className="font-serif text-base text-ink-900 tracking-tightish">Neptune 建议</h2>
-          </div>
-          <div className="space-y-3">
+        <div className="material-card tone-butter p-5">
+          <SectionTitle title="建议操作" hint="可以继续完善的设置" />
+          <div className="space-y-1">
             <Suggestion
               tone="orange"
               title="设置月度预算"
@@ -298,50 +350,48 @@ function Inner() {
         </div>
       </section>
 
-      {/* ─── Image studio capability cards (existing) ─── */}
-      <section className="mt-12">
+      <section className="mt-8">
         <SectionTitle
           title={t('imageHeading')}
           actions={<span className="text-xs text-ink-400">{t('capabilities', { count: FEATURES.length })}</span>}
         />
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {FEATURES.map((f) => (
             <Link
               key={f.code}
               href={`/studio?feature=${f.code}`}
-              className="group relative block bg-white border border-cream-400/60 rounded-xl p-5 overflow-hidden
-                         transition-all duration-200 ease-out
-                         hover:border-claude-300 hover:-translate-y-[1px] hover:shadow-lift
-                         focus-visible:outline-none focus-visible:shadow-ringClaude"
+              className="material-card group flex min-h-[92px] items-center gap-3 p-5 transition-colors hover:bg-cream-50 focus-visible:outline-none focus-visible:shadow-ringClaude"
             >
-              <div className="flex items-center justify-between mb-3">
-                <Chip tone={CATEGORY_TONE[f.category] ?? 'neutral'}>{CATEGORY_LABEL[f.category]}</Chip>
-                <ArrowMini />
+              <span className={cn('material-card flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-ink-600', CATEGORY_SURFACE[f.category])}><Sparkles size={17} aria-hidden /></span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="truncate text-sm font-medium text-ink-900">{f.label}</span>
+                  <Chip tone={CATEGORY_TONE[f.category] ?? 'neutral'}>{CATEGORY_LABEL[f.category]}</Chip>
+                </div>
+                <div className="mt-1 text-xs text-ink-500">{t('defaultOutput', { count: f.defaultCount })}</div>
               </div>
-              <div className="font-serif text-lg text-ink-900 leading-snug">{f.label}</div>
-              <div className="mt-2 text-xs text-ink-500">{t('defaultOutput', { count: f.defaultCount })}</div>
-              <div aria-hidden className="absolute bottom-0 left-0 h-[2px] bg-claude-orange w-0 group-hover:w-full transition-all duration-500" />
+              <ArrowRight size={14} className="shrink-0 text-ink-300 transition-colors group-hover:text-ink-600" aria-hidden />
             </Link>
           ))}
         </div>
       </section>
 
-      <section className="mt-16">
+      <section className="mt-8">
         <SectionTitle title={t('aiHeading')} hint="对话式调度,一句话调度全部能力" />
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid gap-4 md:grid-cols-2">
           <FeatureCard
             href="/chat"
             badge={t('live')}
             title={t('agentTitle')}
             desc={t('agentDesc')}
-            icon={<SparkleIcon />}
+            icon={<Bot size={17} aria-hidden />}
           />
           <FeatureCard
             href="/chat"
             badge={t('live')}
             title={t('listingTitle')}
             desc={t('listingDesc')}
-            icon={<DocAccentIcon />}
+            icon={<FileText size={17} aria-hidden />}
           />
         </div>
       </section>
@@ -350,6 +400,61 @@ function Inner() {
 }
 
 /* ─── components ─── */
+
+function StatusMetric({
+  label,
+  value,
+  supporting,
+  delta,
+  loading,
+  tone = 'default',
+  surface,
+}: {
+  label: string;
+  value: string;
+  supporting?: React.ReactNode;
+  delta?: number | null;
+  loading: boolean;
+  tone?: 'default' | 'warning';
+  surface: string;
+}) {
+  return (
+    <div
+      className={cn(
+        'material-card min-h-[148px] p-6',
+        tone === 'warning' ? 'tone-butter' : surface,
+      )}
+    >
+      <div className="text-xs font-medium text-ink-500">{label}</div>
+      {loading ? (
+        <SkeletonText lines={2} className="mt-3 max-w-36" />
+      ) : (
+        <>
+          <div className="mt-4 flex min-w-0 items-baseline gap-2">
+            <span className="truncate text-[28px] font-semibold tracking-tight tabular-nums text-ink-900">{value}</span>
+            {delta != null && (
+              <span
+                className={cn(
+                  'shrink-0 text-[11px] font-medium tabular-nums',
+                  delta > 0
+                    ? 'text-red-600'
+                    : delta < 0
+                      ? 'text-emerald-700'
+                      : 'text-ink-400',
+                )}
+              >
+                {delta === 0 ? '0%' : `${delta > 0 ? '↑' : '↓'} ${Math.abs(delta).toFixed(0)}%`}
+              </span>
+            )}
+          </div>
+          {supporting && (
+            <div className="mt-1 truncate text-xs text-ink-500">{supporting}</div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 
 function IntegrationPill({
   label,
@@ -376,13 +481,13 @@ function IntegrationPill({
   return (
     <Link
       href={href}
-      className="group flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-cream-300 bg-cream-50/40 hover:bg-white hover:border-claude-300 transition-colors"
+      className="group flex min-h-12 items-center justify-between gap-3 rounded-2xl px-4 py-3 transition-colors hover:bg-cream-100 focus-visible:outline-none focus-visible:shadow-ringClaude"
     >
-      <span className="flex items-center gap-2 text-sm text-ink-900 font-medium truncate">
-        <span className={`w-1.5 h-1.5 rounded-full ${dot}`} aria-hidden />
+      <span className="flex min-w-0 items-center gap-2 truncate text-sm font-medium text-ink-900">
+        <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', dot)} aria-hidden />
         {label}
       </span>
-      <span className={`text-[11px] ${tone}`}>{stateLabel}</span>
+      <span className={cn('material-inset shrink-0 rounded-full px-2.5 py-1 text-[10px]', tone)}>{stateLabel}</span>
     </Link>
   );
 }
@@ -401,13 +506,20 @@ function QuickAction({
   return (
     <Link
       href={href}
-      className="group relative bg-white border border-cream-400/60 rounded-xl p-4 hover:border-claude-300 hover:shadow-soft transition-all"
+      className="material-card group flex min-h-[104px] items-center gap-4 p-5 transition-colors hover:bg-cream-50 focus-visible:outline-none focus-visible:shadow-ringClaude"
     >
-      <div className="w-8 h-8 rounded-lg bg-claude-50 text-claude-orange flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">
+      <div className="material-card tone-lavender flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-ink-700">
         {icon}
       </div>
-      <div className="font-medium text-ink-900 text-sm">{title}</div>
-      <div className="text-[11px] text-ink-500 mt-0.5 line-clamp-2">{desc}</div>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-sm font-medium text-ink-900">{title}</div>
+        <div className="mt-0.5 truncate text-xs text-ink-500">{desc}</div>
+      </div>
+      <ArrowRight
+        size={14}
+        className="shrink-0 text-ink-300 transition-colors group-hover:text-ink-600"
+        aria-hidden
+      />
     </Link>
   );
 }
@@ -436,9 +548,16 @@ function RecapRow({
         {value}
         {delta != null && (
           <span
-            className={`ml-2 text-[10px] ${delta > 0 ? 'text-red-600' : 'text-emerald-700'}`}
+            className={cn(
+              'ml-2 text-[10px]',
+              delta > 0
+                ? 'text-red-600'
+                : delta < 0
+                  ? 'text-emerald-700'
+                  : 'text-ink-400',
+            )}
           >
-            {delta > 0 ? '↑' : '↓'} {Math.abs(delta).toFixed(0)}%
+            {delta === 0 ? '0%' : `${delta > 0 ? '↑' : '↓'} ${Math.abs(delta).toFixed(0)}%`}
           </span>
         )}
       </span>
@@ -457,23 +576,24 @@ function Suggestion({
   desc: string;
   href: string;
 }) {
-  const bg = tone === 'orange' ? 'bg-claude-50 border-claude-200' : tone === 'blue' ? 'bg-blue-50 border-blue-200' : 'bg-emerald-50 border-emerald-200';
+  const dot =
+    tone === 'orange' ? 'bg-amber-500' : tone === 'blue' ? 'bg-ink-400' : 'bg-emerald-500';
   return (
-    <Link href={href} className={`group block ${bg} border rounded-xl p-3 hover:-translate-y-[1px] transition-transform`}>
-      <div className="text-sm font-medium text-ink-900">{title}</div>
-      <div className="text-[11px] text-ink-600 mt-0.5 line-clamp-2">{desc}</div>
-      <div className="text-[11px] mt-1.5 text-claude-orange group-hover:underline">前往 →</div>
+    <Link
+      href={href}
+      className="group flex min-h-[76px] items-start gap-3 rounded-2xl px-3 py-4 transition-colors hover:bg-white/60 focus-visible:outline-none focus-visible:shadow-ringClaude"
+    >
+      <span className={cn('mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full', dot)} aria-hidden />
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium text-ink-900">{title}</span>
+        <span className="mt-0.5 block text-xs leading-5 text-ink-500">{desc}</span>
+      </span>
+      <ArrowRight
+        size={14}
+        className="mt-0.5 shrink-0 text-ink-300 transition-colors group-hover:text-ink-600"
+        aria-hidden
+      />
     </Link>
-  );
-}
-
-function SkeletonRows() {
-  return (
-    <div className="space-y-2.5">
-      {[0, 1, 2, 3].map((i) => (
-        <div key={i} className="h-4 rounded bg-cream-200 animate-pulse" style={{ width: `${90 - i * 10}%` }} />
-      ))}
-    </div>
   );
 }
 
@@ -493,81 +613,24 @@ function FeatureCard({
   return (
     <Link
       href={href}
-      className="group relative block bg-white border border-cream-400/60 rounded-xl p-6 overflow-hidden
-                 transition-all duration-200 ease-out
-                 hover:border-claude-300 hover:-translate-y-[1px] hover:shadow-lift
-                 focus-visible:outline-none focus-visible:shadow-ringClaude"
+      className="material-card tone-lavender group flex min-h-[144px] items-start gap-4 p-6 transition-colors hover:bg-cream-50 focus-visible:outline-none focus-visible:shadow-ringClaude"
     >
-      <div className="flex items-center justify-between">
-        <span className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-eyebrow font-medium text-claude-orange">
-          <span className="relative flex h-1.5 w-1.5">
-            <span className="absolute inline-flex h-full w-full rounded-full bg-claude-500 opacity-60 animate-ping"></span>
-            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-claude-500"></span>
-          </span>
+      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/85 text-ink-700 shadow-sm">
+        {icon}
+      </div>
+      <div className="min-w-0 flex-1">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-claude-700">
+          <span className="h-1.5 w-1.5 rounded-full bg-claude-500" aria-hidden />
           {badge}
         </span>
-        <div className="w-9 h-9 rounded-lg bg-claude-50 text-claude-orange flex items-center justify-center transition-transform duration-200 group-hover:scale-110">
-          {icon}
-        </div>
+        <h3 className="mt-2 text-base font-semibold tracking-tight text-ink-900">{title}</h3>
+        <p className="mt-1 text-xs leading-5 text-ink-500">{desc}</p>
       </div>
-      <h3 className="mt-3 font-serif text-xl text-ink-900 leading-snug">{title}</h3>
-      <p className="mt-2 text-sm text-ink-600 leading-relaxed">{desc}</p>
-      <div aria-hidden className="absolute bottom-0 left-0 h-[2px] bg-claude-orange w-0 group-hover:w-full transition-all duration-500" />
+      <ArrowRight
+        size={14}
+        className="mt-1 shrink-0 text-ink-300 transition-colors group-hover:text-ink-600"
+        aria-hidden
+      />
     </Link>
-  );
-}
-
-function ArrowMini() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="text-ink-300 group-hover:text-claude-orange group-hover:translate-x-0.5 transition-all duration-200">
-      <line x1="5" y1="12" x2="19" y2="12" />
-      <polyline points="12 5 19 12 12 19" />
-    </svg>
-  );
-}
-function SparkleIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M12 4 L13.5 10.5 L20 12 L13.5 13.5 L12 20 L10.5 13.5 L4 12 L10.5 10.5 Z" />
-    </svg>
-  );
-}
-function DocAccentIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M7 3 L7 21 L19 21 L19 7 L15 3 Z" />
-      <path d="M15 3 L15 7 L19 7" />
-      <line x1="10" y1="13" x2="16" y2="13" />
-      <line x1="10" y1="16" x2="14" y2="16" />
-    </svg>
-  );
-}
-function IconSpark() {
-  return <SparkleIcon />;
-}
-function IconCompass() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <circle cx="12" cy="12" r="10" />
-      <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
-    </svg>
-  );
-}
-function IconPen() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M12 19l7-7 3 3-7 7-3-3z" />
-      <path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z" />
-    </svg>
-  );
-}
-function IconFlow() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <circle cx="5" cy="6" r="2.2" />
-      <circle cx="19" cy="6" r="2.2" />
-      <circle cx="12" cy="18" r="2.2" />
-      <path d="M5 8.2 L12 15.8 M19 8.2 L12 15.8" />
-    </svg>
   );
 }

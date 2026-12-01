@@ -10,6 +10,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { ResourceHeader } from '@/components/marketing-chrome';
 
 type Article = {
   slug: string;
@@ -21,19 +22,7 @@ type Article = {
 };
 
 function PublicNav() {
-  return (
-    <nav className="border-b border-cream-400/60 bg-cream-100/95 backdrop-blur sticky top-0 z-10">
-      <div className="max-w-5xl mx-auto px-6 py-4 flex items-center justify-between">
-        <Link href="/" className="font-serif text-xl text-ink-900">Neptune.AI</Link>
-        <div className="flex items-center gap-1 text-sm">
-          <Link href="/help" className="px-3 py-1.5 text-ink-900 font-medium">Help</Link>
-          <Link href="/status" className="px-3 py-1.5 text-ink-600 hover:text-ink-900">Status</Link>
-          <Link href="/changelog" className="px-3 py-1.5 text-ink-600 hover:text-ink-900">Changelog</Link>
-          <Link href="/login" className="ml-2 px-4 py-1.5 bg-claude-orange text-white rounded-md hover:opacity-90 transition-opacity">登录</Link>
-        </div>
-      </div>
-    </nav>
-  );
+  return <ResourceHeader active="help" />;
 }
 
 export default function HelpArticlePage() {
@@ -59,9 +48,9 @@ export default function HelpArticlePage() {
   }, [slug]);
 
   return (
-    <main className="min-h-screen bg-cream-100">
+    <main className="min-h-screen bg-cream-200 pb-6">
       <PublicNav />
-      <article className="max-w-3xl mx-auto px-6 py-12">
+      <article className="material-card max-w-3xl mx-3 mt-8 rounded-[28px] bg-white px-6 py-10 sm:mx-auto sm:px-10">
         <Link href="/help" className="text-sm text-ink-500 hover:text-claude-orange">← 返回帮助中心</Link>
         {state === 'loading' && <div className="mt-8 text-ink-400">加载中…</div>}
         {state === 'notfound' && (
@@ -73,7 +62,7 @@ export default function HelpArticlePage() {
         )}
         {state === 'ok' && article && (
           <>
-            <h1 className="mt-4 font-serif text-3xl text-ink-900 tracking-tightish">{article.title}</h1>
+            <h1 className="mt-5 text-3xl font-semibold text-ink-900 tracking-tight">{article.title}</h1>
             {article.updatedAt && <div className="mt-1 text-xs text-ink-400">更新于 {article.updatedAt}</div>}
             <div className="mt-8 space-y-4 text-ink-800 leading-relaxed
                             [&_h1]:font-serif [&_h1]:text-2xl [&_h1]:text-ink-900 [&_h1]:mt-8 [&_h1]:mb-2

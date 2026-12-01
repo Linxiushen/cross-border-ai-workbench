@@ -1,14 +1,20 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma.service';
 import { AgentService } from '../agent/agent.service';
 import { EvalCase, EvalCaseResult, EvalReport, BUILTIN_DATASETS } from './eval.types';
+import { ModelGatewayService } from '../model-gateway/model-gateway.service';
+import { abortable } from '../../common/abortable';
+import { evalBudgets, EvalRunTimeoutError, executeEvalCase, interruptedEvalCase, MAX_EVAL_RUN_MS, normalizeEvalCases } from './eval-execution';
+
+interface EvalRunOptions { tenantId: string; userId: string; datasetId: string; connectionId?: string; modelId?: string; signal?: AbortSignal }
+interface ActiveEval { controller: AbortController; drained: Promise<void> }
 
 /**
- * EvalService — 跑测试集 + LLM-as-judge + 回归检测
+ * EvalService — 有界、安全工具测试集 + 确定性断言 + 回归比较
  *
  * 设计：
- *   - 用 AgentService.converse 跑每个 case（独立 conversation，不污染用户数据）
+ *   - 用显式选择的模型跑每个 case（独立归档 conversation）
+ *   - 仅授予已核查的本地计算/规则工具，不自动批准外部或生成工具
  *   - 实时收集 tool_use_start + text_delta
  *   - 评估 assertions：expectedTools / mustContain / mustNotContain
  *   - 写入 EvalRun，可以跟历史 baseline 对比
@@ -16,11 +22,27 @@ import { EvalCase, EvalCaseResult, EvalReport, BUILTIN_DATASETS } from './eval.t
 @Injectable()
 export class EvalService {
   private readonly logger = new Logger(EvalService.name);
+  private readonly active = new Set<ActiveEval>();
+  private stopping = false;
+  private draining?: Promise<void>;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly agent: AgentService,
+    @Optional() private readonly gateway?: ModelGatewayService,
   ) {}
+
+  /** Stop new cases before Agent/Prisma shutdown and await final report writes. */
+  stopAndDrain(): Promise<void> {
+    if (this.draining) return this.draining;
+    this.stopping = true;
+    const active = [...this.active];
+    this.draining = Promise.all(active.map((run) => run.drained)).then(() => undefined);
+    for (const run of active) run.controller.abort(new Error('评测服务正在停止'));
+    return this.draining;
+  }
+
+  onModuleDestroy(): Promise<void> { return this.stopAndDrain(); }
 
   /** 首次启动时把 builtin datasets seed 到 DB（如果不存在） */
   async ensureBuiltins() {
@@ -50,131 +72,112 @@ export class EvalService {
   }
 
   async createDataset(opts: { tenantId: string; name: string; description?: string; cases: EvalCase[] }) {
+    const cases = normalizeEvalCases(opts.cases);
+    if (typeof opts.name !== 'string' || !opts.name.trim() || opts.name.length > 200) throw new BadRequestException('评测集名称需为 1–200 字符');
+    if (opts.description !== undefined && (typeof opts.description !== 'string' || opts.description.length > 2000)) throw new BadRequestException('评测集说明不能超过 2000 字符');
     return this.prisma.evalDataset.create({
-      data: { tenantId: opts.tenantId, name: opts.name, description: opts.description, cases: opts.cases as any },
+      data: { tenantId: opts.tenantId, name: opts.name.trim(), description: opts.description, cases: cases as any },
     });
   }
 
-  async run(opts: { tenantId: string; userId: string; datasetId: string }): Promise<EvalReport> {
-    const ds = await this.prisma.evalDataset.findUnique({ where: { id: opts.datasetId } });
-    if (!ds) throw new NotFoundException();
-
-    const cases = (ds.cases as unknown as EvalCase[]) ?? [];
-    const runRow = await this.prisma.evalRun.create({
-      data: {
-        tenantId: opts.tenantId,
-        datasetId: ds.id,
-        model: process.env.ANTHROPIC_MODEL ?? 'mock',
-        agentRuntime: process.env.AGENT_RUNTIME ?? 'mock',
-        totalCases: cases.length,
-      },
-    });
-
+  async run(opts: EvalRunOptions): Promise<EvalReport> {
+    if (this.stopping) throw new ServiceUnavailableException('评测服务正在停止');
+    const budgets = evalBudgets();
+    const controller = new AbortController();
+    let drained!: () => void;
+    const active: ActiveEval = { controller, drained: new Promise<void>((resolve) => { drained = resolve; }) };
+    this.active.add(active);
+    const abort = () => controller.abort(opts.signal?.reason);
+    opts.signal?.addEventListener('abort', abort, { once: true });
+    if (opts.signal?.aborted) abort();
+    const timer = setTimeout(() => controller.abort(new EvalRunTimeoutError()), budgets.runTimeoutMs);
+    let cases: EvalCase[] = [];
     const results: EvalCaseResult[] = [];
-    let passed = 0;
-    for (const c of cases) {
-      const r = await this.runCase(opts.tenantId, opts.userId, c);
-      results.push(r);
-      if (r.passed) passed++;
+    let runId: string | undefined;
+    let model: string | undefined;
+    try {
+      const signal = controller.signal;
+      signal.throwIfAborted();
+      const ds = await abortable(() => this.prisma.evalDataset.findUnique({ where: { id: opts.datasetId } }), signal);
+      signal.throwIfAborted();
+      if (!ds || (!ds.isPublic && ds.tenantId !== opts.tenantId)) throw new NotFoundException();
+      cases = normalizeEvalCases(ds.cases, budgets.maxCases);
+      const connectionId = opts.connectionId?.trim();
+      if (!connectionId) throw new BadRequestException('运行评测前请先选择模型连接');
+      if (!this.gateway) throw new ServiceUnavailableException('模型网关不可用');
+      const target = await abortable(() => this.gateway!.resolve(opts.tenantId, connectionId, opts.modelId?.trim() || undefined), signal);
+      signal.throwIfAborted();
+      model = target.modelId;
+      const run = await this.prisma.evalRun.create({ data: { tenantId: opts.tenantId, datasetId: ds.id, model, agentRuntime: 'gateway', totalCases: cases.length } });
+      runId = run.id;
+      signal.throwIfAborted();
+      for (const c of cases) {
+        signal.throwIfAborted();
+        results.push(await executeEvalCase(this.prisma, this.agent, c, { tenantId: opts.tenantId, userId: opts.userId,
+          connectionId, modelId: model!, signal, caseTimeoutMs: budgets.caseTimeoutMs }));
+      }
+      signal.throwIfAborted();
+      const status = results.some((result) => result.errorCode) ? 'failed' : 'done';
+      const report = this.report(cases.length, results, { runId, status, model, connectionId });
+      // Once terminal persistence starts, let it finish even if the client leaves.
+      await this.saveReport(runId!, report);
+      return report;
+    } catch (error) {
+      if (runId) {
+        const code = controller.signal.reason instanceof EvalRunTimeoutError ? 'run_timeout' : controller.signal.aborted ? 'canceled' : 'execution_failed';
+        for (const c of cases.slice(results.length)) results.push(interruptedEvalCase(c, code === 'run_timeout' ? '评测运行超时，未继续执行' : '评测已中断，未继续执行', code));
+        const report = this.report(cases.length, results, { runId, status: 'failed', model, connectionId: opts.connectionId?.trim() });
+        try { await this.saveReport(runId, report); }
+        catch { this.logger.error('Unable to persist the failed evaluation report; stale-run recovery remains available'); }
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', abort);
+      this.active.delete(active);
+      drained();
     }
-
-    const avgScore = results.reduce((s, r) => s + r.score, 0) / Math.max(1, results.length);
-
-    const report: EvalReport = {
-      totalCases: cases.length,
-      passed,
-      failed: cases.length - passed,
-      avgScore,
-      details: results,
-    };
-
-    await this.prisma.evalRun.update({
-      where: { id: runRow.id },
-      data: {
-        status: 'done',
-        passed,
-        failed: cases.length - passed,
-        avgScore,
-        results: results as any,
-        finishedAt: new Date(),
-      },
-    });
-
-    return report;
   }
 
-  private async runCase(tenantId: string, userId: string, c: EvalCase): Promise<EvalCaseResult> {
-    const t0 = Date.now();
-    const conv = await this.prisma.conversation.create({
-      data: { tenantId, userId, title: `[eval] ${c.id}` },
-    });
+  private report(totalCases: number, details: EvalCaseResult[], metadata: Partial<EvalReport>): EvalReport {
+    const passed = details.filter((result) => result.passed).length;
+    return { totalCases, passed, failed: totalCases - passed, avgScore: details.reduce((sum, result) => sum + result.score, 0) / Math.max(1, totalCases), details, ...metadata };
+  }
 
-    const toolsCalled: string[] = [];
-    let output = '';
+  private saveReport(runId: string, report: EvalReport) {
+    return this.prisma.evalRun.update({ where: { id: runId }, data: { status: report.status!, passed: report.passed, failed: report.failed,
+      avgScore: report.avgScore, results: report.details as any, finishedAt: new Date() } });
+  }
 
-    await new Promise<void>((resolve) => {
-      this.agent.converse({ conversationId: conv.id, tenantId, userId, userText: c.prompt }).subscribe({
-        next: (event) => {
-          if (event.type === 'tool_use_start') toolsCalled.push((event as any).name);
-          if (event.type === 'text_delta') output += (event as any).delta ?? '';
-        },
-        complete: resolve,
-        error: () => resolve(),
-      });
-    });
-
-    const failures: string[] = [];
-
-    // Tool routing assertion
-    if (c.expectedTools && c.expectedTools.length > 0) {
-      for (const t of c.expectedTools) {
-        if (!toolsCalled.includes(t)) failures.push(`missing tool: ${t}`);
-      }
-    }
-    // Must-contain
-    for (const term of c.mustContain ?? []) {
-      if (!output.includes(term)) failures.push(`output missing: "${term}"`);
-    }
-    // Must-not-contain
-    for (const term of c.mustNotContain ?? []) {
-      if (output.includes(term)) failures.push(`output contains forbidden: "${term}"`);
-    }
-
-    // 分数：tool 命中 = 60%, content 命中 = 40%
-    const totalAsserts = (c.expectedTools?.length ?? 0) + (c.mustContain?.length ?? 0) + (c.mustNotContain?.length ?? 0);
-    const failedAsserts = failures.length;
-    const score = totalAsserts === 0 ? 1.0 : 1 - failedAsserts / totalAsserts;
-
-    return {
-      caseId: c.id,
-      passed: failures.length === 0,
-      score: +score.toFixed(2),
-      toolsCalled,
-      output: output.slice(0, 500),
-      failures,
-      durationMs: Date.now() - t0,
-    };
+  /** A crashed process cannot run finally. Reconcile old records on tenant reads. */
+  private async reconcileStaleRuns(tenantId: string) {
+    await this.prisma.evalRun.updateMany({ where: { tenantId, status: 'running', startedAt: { lt: new Date(Date.now() - MAX_EVAL_RUN_MS - 60_000) } },
+      data: { status: 'failed', finishedAt: new Date() } });
   }
 
   async listRuns(tenantId: string, limit = 20) {
+    await this.reconcileStaleRuns(tenantId);
     return this.prisma.evalRun.findMany({
-      where: { OR: [{ tenantId }, { tenantId: null }] },
+      where: { tenantId },
       include: { dataset: { select: { name: true } } },
       orderBy: { startedAt: 'desc' },
       take: limit,
     });
   }
 
-  async getRun(runId: string) {
-    const r = await this.prisma.evalRun.findUnique({ where: { id: runId }, include: { dataset: true } });
+  async getRun(tenantId: string, runId: string) {
+    await this.reconcileStaleRuns(tenantId);
+    const r = await this.prisma.evalRun.findFirst({ where: { id: runId, tenantId }, include: { dataset: true } });
     if (!r) throw new NotFoundException();
     return r;
   }
 
   /** 与最近一个同 dataset 的 run 比较，检测回归 */
-  async detectRegression(datasetId: string): Promise<{ baseline?: any; latest?: any; regression: boolean; deltaScore?: number }> {
+  async detectRegression(tenantId: string, datasetId: string): Promise<{ baseline?: any; latest?: any; regression: boolean; deltaScore?: number }> {
+    const dataset = await this.prisma.evalDataset.findFirst({ where: { id: datasetId, OR: [{ tenantId }, { isPublic: true }] }, select: { id: true } });
+    if (!dataset) throw new NotFoundException();
     const runs = await this.prisma.evalRun.findMany({
-      where: { datasetId, status: 'done' },
+      where: { datasetId, tenantId, status: 'done' },
       orderBy: { startedAt: 'desc' },
       take: 2,
     });

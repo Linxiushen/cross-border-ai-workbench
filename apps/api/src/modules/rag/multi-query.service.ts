@@ -1,8 +1,10 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import { RagService, RetrieveResult } from './rag.service';
 import { StructuredOutputService } from '../structured/structured-output.service';
 import { ModelRouterService } from '../router/model-router.service';
+import { abortable } from '../../common/abortable';
+import { retrievalContext, RetrievalExecutionContext } from './retrieval-context';
 
 const FANOUT_N = 4;             // 总搜索 query 数 = 原始 + 3 个变体（默认）
 const DEFAULT_TOPK = 5;
@@ -50,25 +52,30 @@ export class MultiQueryService {
     @Optional() private readonly router?: ModelRouterService,
   ) {}
 
-  async retrieveMultiQuery(input: {
-    tenantId: string;
+  async retrieveMultiQuery(input: RetrievalExecutionContext & {
     query: string;
     tags?: string[];
     topK?: number;
   }): Promise<{ results: RetrieveResult[]; queriesUsed: string[]; method: 'rrf' | 'fallback' }> {
+    input.signal?.throwIfAborted();
+    if (input.connectionId && !this.structured) throw new BadRequestException('所选模型的结构化检索服务不可用');
     this.stats.calls++;
     const topK = input.topK ?? DEFAULT_TOPK;
+    const execution = retrievalContext(input);
 
     // Step 1: 生成变体
     let variants: string[] = [];
     if (this.structured) {
-      const r = await this.structured.completeZod({
+      const r = await abortable(() => this.structured!.completeZod({
+        ...execution,
         system: EXPANSION_PROMPT,
         user: input.query,
         model: 'haiku',
         reasonTag: 'multi_query_expansion',
+        maxRetries: 0,
         schema: ExpansionSchema,
-      });
+      }), input.signal);
+      input.signal?.throwIfAborted();
       if (r.ok) {
         variants = r.data.queries.filter((q) => q.length > 2 && q.length < 200);
       } else {
@@ -80,27 +87,28 @@ export class MultiQueryService {
 
     if (allQueries.length === 1) {
       // 没拿到变体 → 退化为单 query
-      const results = await this.rag.retrieve({
-        tenantId: input.tenantId,
+      const results = await abortable(() => this.rag.retrieve({
+        ...execution,
         query: input.query,
         tags: input.tags,
         topK,
-      });
+      }), input.signal);
       return { results, queriesUsed: allQueries, method: 'fallback' };
     }
 
     // Step 2: 并行 retrieve
-    const retrievals = await Promise.allSettled(
+    const retrievals = await abortable(() => Promise.allSettled(
       allQueries.map((q) =>
         this.rag.retrieve({
-          tenantId: input.tenantId,
+          ...execution,
           query: q,
           tags: input.tags,
           topK: topK * 2, // 多召一些给 RRF 选
           floor: 0.05,
         }),
       ),
-    );
+    ), input.signal);
+    input.signal?.throwIfAborted();
 
     // Step 3: RRF —— 每个 chunk 在每个 sub-query 里的 rank 累加 1/(k+rank)
     const rrfScores = new Map<string, { score: number; chunk: RetrieveResult }>();

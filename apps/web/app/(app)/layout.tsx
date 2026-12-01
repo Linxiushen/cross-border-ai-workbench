@@ -1,334 +1,442 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import {
+  Activity, Blocks, Bot, Boxes, Brain, Cable, ChevronDown, ChevronRight, CircleDollarSign, Command,
+  FilePenLine, GitBranch, Home, Image as ImageIcon, KeyRound, LayoutGrid, Library,
+  LogOut, Mail, Menu, MessageSquare, Palette, PanelLeftClose, PanelLeftOpen, Plug, Search,
+  Send, Settings, ShieldCheck, ShoppingBag, Sparkles, Store, WalletCards, Workflow, Radio,
+  Wrench, X, Zap, type LucideIcon,
+} from 'lucide-react';
 import { api, getToken, setToken } from '@/lib/api';
 import { useBalanceStore } from '@/lib/balance-store';
-import { NotificationBell } from '@/components/notification-bell';
+import { ThemeToggle } from '@/components/theme-toggle';
 import { useThemeBranding } from '@/components/theme-provider';
 import { CommandPalette } from '@/components/command-palette';
 import { RouteProgress, fireNavStart } from '@/components/route-progress';
 import { WhatsNew } from '@/components/whats-new';
+import { openCommandPalette } from '@/hooks/use-command-palette';
+import { startShellBootstrap } from '@/lib/shell-bootstrap';
 
-/** 导航按语义分组,带分区标题 —— 比 20 项平铺更清晰 */
-const NAV_SECTIONS: ReadonlyArray<{ section: string; items: ReadonlyArray<{ href: string; key: string; adminOnly?: boolean }> }> = [
-  {
-    section: 'secWorkspace',
-    items: [
-      { href: '/chat', key: 'chat' },
-      { href: '/dashboard', key: 'dashboard' },
-      { href: '/studio', key: 'studio' },
-    ],
-  },
-  {
-    section: 'secAutomation',
-    items: [
-      { href: '/workflows', key: 'workflows' },
-      { href: '/workflow-engine', key: 'workflowEngine' },
-      { href: '/skills', key: 'skills' },
-    ],
-  },
-  {
-    section: 'secChannels',
-    items: [
-      { href: '/amazon', key: 'amazon' },
-      { href: '/publish', key: 'publish' },
-      { href: '/email', key: 'email' },
-    ],
-  },
-  {
-    section: 'secData',
-    items: [
-      { href: '/knowledge', key: 'knowledge' },
-      { href: '/settings/memory', key: 'memory' },
-      { href: '/settings/analytics', key: 'analytics' },
-    ],
-  },
-  {
-    section: 'secAITools',
-    items: [
-      { href: '/keyword-intel', key: 'keywordIntel' },
-      { href: '/review-mining', key: 'reviewMining' },
-      { href: '/ppc-autopilot', key: 'ppcAutopilot' },
-      { href: '/opportunity-finder', key: 'opportunityFinder' },
-      { href: '/profit-pulse', key: 'profitPulse' },
-      { href: '/category-research', key: 'categoryResearch' },
-      { href: '/listing-studio', key: 'listingStudio' },
-      { href: '/tool-catalog', key: 'toolCatalog' },
-      { href: '/tool-catalog/custom', key: 'customMcp' },
-      { href: '/prompt-lab', key: 'promptLab' },
-      { href: '/marketplace', key: 'marketplace' },
-      { href: '/benchmark/arena', key: 'benchmarkArena' },
-      { href: '/traces', key: 'traces' },
-    ],
-  },
-  {
-    section: 'secSettings',
-    items: [
-      { href: '/settings/integrations', key: 'integrations' },
-      { href: '/settings/api-tokens', key: 'apiTokens' },
-      { href: '/settings/byok', key: 'byok' },
-      { href: '/settings/webhooks', key: 'webhooks' },
-      { href: '/settings/mcp-server', key: 'mcpServer' },
-      { href: '/settings/mcp-client', key: 'mcpClient' },
-      { href: '/settings/ssh', key: 'sshHosts' },
-      { href: '/settings/a2a', key: 'a2a' },
-      { href: '/settings/approvals', key: 'approvals' },
-      { href: '/settings/budget', key: 'budget' },
-      { href: '/settings/chat-integrations', key: 'chatIntegrations' },
-      { href: '/settings/subscription', key: 'subscription' },
-      { href: '/settings/billing', key: 'billing' },
-      { href: '/settings/quota', key: 'quota' },
-      { href: '/settings/branding', key: 'branding' },
-      { href: '/settings/sso', key: 'sso', adminOnly: true },
-      { href: '/settings/audit', key: 'audit', adminOnly: true },
-      { href: '/settings/compliance', key: 'compliance', adminOnly: true },
-      { href: '/settings/privacy', key: 'privacy' },
-      { href: '/settings/admin', key: 'admin', adminOnly: true },
-      { href: '/eval', key: 'evalNav' },
-      { href: '/api-docs', key: 'apiDocs' },
-    ],
-  },
-  {
-    section: 'secAdmin',
-    items: [
-      { href: '/admin/observability', key: 'adminObservability' },
-      { href: '/admin/slo', key: 'adminSlo' },
-      { href: '/admin/queues', key: 'adminQueues' },
-      { href: '/admin/quotas', key: 'adminQuotas' },
-      { href: '/admin/audit', key: 'adminAudit' },
-      { href: '/admin/approvals', key: 'adminApprovals' },
-    ],
-  },
+// Notifications are secondary chrome; load their stream/list UI after the shell
+// is interactive. The viewport gate below still mounts exactly one instance.
+const NotificationBell = dynamic(() => import('@/components/notification-bell').then((module) => module.NotificationBell), {
+  ssr: false,
+  loading: () => <span className="inline-block h-10 w-10 shrink-0" aria-hidden="true" />,
+});
+
+type NavItem = { href: string; key: string; label?: string; icon: LucideIcon; adminOnly?: boolean };
+
+const CORE_NAV: readonly NavItem[] = [
+  { href: '/workstation', key: 'dashboard', label: '工作站', icon: LayoutGrid },
+  { href: '/chat', key: 'chat', icon: MessageSquare },
+  { href: '/agents', key: 'agentTeam', label: 'Agent 与技能', icon: Bot },
+  { href: '/studio', key: 'studio', label: 'GenScape 画布', icon: ImageIcon },
+  { href: '/connections', key: 'integrations', label: '模型与连接', icon: Cable },
+  { href: '/information', key: 'information', label: '资讯与播报', icon: Radio },
 ];
 
-/**
- * BalancePill —— 左侧栏的余额药丸
- *  - changedKey 自增触发 `animate-fade-up` 重播 (key 变 → React 重挂 → 动画从 0 跑) + 一次 scale flash
- *  - credits < 200 时显示橙色低额警示环, 提示用户接近 0 (按 5000 = ¥5 的换算, 200 ≈ ¥0.2 剩余)
- *  - prefers-reduced-motion 时整段动画 CSS 自动收敛为颜色变化, 不抖
- */
-function BalancePill({
-  credits,
-  changedKey,
-  label,
-  cta,
-}: {
-  credits: number | null;
-  changedKey: number;
-  label: string;
-  cta: string;
-}) {
-  const low = credits !== null && credits < 200;
+const BUILD_NAV: readonly NavItem[] = [
+  { href: '/workflows', key: 'workflows', icon: GitBranch },
+  { href: '/workflow-engine', key: 'workflowEngine', icon: Workflow },
+  { href: '/skills', key: 'skills', icon: Blocks },
+  { href: '/knowledge-graph', key: 'knowledge', label: '知识画布', icon: Brain },
+  { href: '/extensions', key: 'marketplace', label: '扩展与组件', icon: Boxes },
+];
+
+const OPERATE_NAV: readonly NavItem[] = [
+  { href: '/dashboard', key: 'dashboard', label: '业务仪表盘', icon: Home },
+  { href: '/opportunity-finder', key: 'opportunityFinder', icon: ShoppingBag },
+  { href: '/listing-studio', key: 'listingStudio', icon: FilePenLine },
+  { href: '/amazon', key: 'amazon', icon: Store },
+  { href: '/publish', key: 'publish', icon: Send },
+  { href: '/knowledge', key: 'knowledge', icon: Library },
+];
+
+const MORE_NAV: readonly NavItem[] = [
+  { href: '/keyword-intel', key: 'keywordIntel', icon: Search },
+  { href: '/review-mining', key: 'reviewMining', icon: Sparkles },
+  { href: '/ppc-autopilot', key: 'ppcAutopilot', icon: Zap },
+  { href: '/profit-pulse', key: 'profitPulse', icon: Activity },
+  { href: '/category-research', key: 'categoryResearch', icon: LayoutGrid },
+  { href: '/email', key: 'email', icon: Mail },
+  { href: '/tool-catalog', key: 'toolCatalog', icon: Wrench },
+  { href: '/tool-catalog/custom', key: 'customMcp', icon: Boxes },
+  { href: '/prompt-lab', key: 'promptLab', icon: Bot },
+  { href: '/marketplace', key: 'marketplace', icon: ShoppingBag },
+  { href: '/benchmark/arena', key: 'benchmarkArena', icon: Activity },
+  { href: '/traces', key: 'traces', icon: Activity },
+];
+
+const SETTINGS_NAV: readonly NavItem[] = [
+  { href: '/settings/appearance', key: 'appearance', label: '外观与主题', icon: Palette },
+  { href: '/settings/integrations', key: 'integrations', icon: Plug },
+  { href: '/settings/byok', key: 'byok', icon: KeyRound },
+  { href: '/settings/memory', key: 'memory', icon: Brain },
+  { href: '/settings/analytics', key: 'analytics', icon: Activity },
+  { href: '/settings/budget', key: 'budget', icon: WalletCards },
+  { href: '/settings/billing', key: 'billing', icon: CircleDollarSign },
+  { href: '/settings/quota', key: 'quota', icon: LayoutGrid },
+  { href: '/settings/mcp-server', key: 'mcpServer', icon: Wrench },
+  { href: '/settings/mcp-client', key: 'mcpClient', icon: Plug },
+  { href: '/settings/approvals', key: 'approvals', icon: ShieldCheck },
+  { href: '/settings/privacy', key: 'privacy', icon: ShieldCheck },
+  { href: '/settings/branding', key: 'branding', icon: Sparkles },
+  { href: '/settings/api-tokens', key: 'apiTokens', icon: KeyRound },
+  { href: '/settings/webhooks', key: 'webhooks', icon: Workflow },
+  { href: '/settings/ssh', key: 'sshHosts', icon: KeyRound },
+  { href: '/settings/a2a', key: 'a2a', icon: Bot },
+  { href: '/settings/chat-integrations', key: 'chatIntegrations', icon: MessageSquare },
+  { href: '/settings/subscription', key: 'subscription', icon: WalletCards },
+  { href: '/settings/sso', key: 'sso', icon: ShieldCheck, adminOnly: true },
+  { href: '/settings/audit', key: 'audit', icon: Activity, adminOnly: true },
+  { href: '/settings/compliance', key: 'compliance', icon: ShieldCheck, adminOnly: true },
+  { href: '/settings/admin', key: 'admin', icon: Settings, adminOnly: true },
+  { href: '/eval', key: 'evalNav', icon: Activity },
+  { href: '/api-docs', key: 'apiDocs', icon: Library },
+];
+
+const ADMIN_NAV: readonly NavItem[] = [
+  { href: '/admin/observability', key: 'adminObservability', icon: Activity, adminOnly: true },
+  { href: '/admin/slo', key: 'adminSlo', icon: Activity, adminOnly: true },
+  { href: '/admin/queues', key: 'adminQueues', icon: Boxes, adminOnly: true },
+  { href: '/admin/quotas', key: 'adminQuotas', icon: LayoutGrid, adminOnly: true },
+  { href: '/admin/audit', key: 'adminAudit', icon: ShieldCheck, adminOnly: true },
+  { href: '/admin/approvals', key: 'adminApprovals', icon: ShieldCheck, adminOnly: true },
+];
+
+function isRouteActive(pathname: string, href: string): boolean {
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+function Brand({ compact = false }: { compact?: boolean }) {
+  const branding = useThemeBranding();
   return (
-    <div
-      className={`m-3 p-4 rounded-xl bg-gradient-to-br from-white to-cream-50 border shadow-soft text-sm shrink-0 relative overflow-hidden transition-all duration-300 ${
-        low ? 'border-claude-300 ring-2 ring-claude-200/60' : 'border-cream-400'
-      }`}
-    >
-      {/* 装饰:右上角一抹暖光 */}
-      <div
-        aria-hidden
-        className="absolute -top-6 -right-6 w-16 h-16 rounded-full bg-claude-orange/10 blur-xl pointer-events-none"
-      />
-      <div className="text-[10px] uppercase tracking-eyebrow text-ink-400 font-medium flex items-center justify-between">
-        <span>{label}</span>
-        {low && (
-          <span className="text-claude-orange text-[9px] tracking-tightish normal-case" title="余额偏低">low</span>
+    <Link href="/workstation" className="flex min-w-0 items-center gap-3 rounded-md" title={branding.brand}>
+      <span className="workbench-logo flex h-10 w-10 shrink-0 items-center justify-center bg-ink-900 text-white">
+        {branding.logoUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={branding.logoUrl} alt="" className="h-5 w-5 object-contain" />
+        ) : (
+          <Bot size={20} strokeWidth={1.8} aria-hidden="true" />
         )}
-      </div>
-      {/* key=changedKey 让每次余额变化都触发动画重播 (React 重挂 div) */}
-      <div
-        key={changedKey}
-        className="mt-1 font-serif text-2xl tracking-tightish tabular-nums motion-safe:animate-balance-flash"
-        style={{ color: 'var(--brand-color)' }}
-        aria-live="polite"
-      >
-        {credits === null ? '—' : credits.toLocaleString()}
-      </div>
-      <Link
-        href="/settings/billing"
-        className="mt-3 flex items-center justify-center gap-1.5 py-1.5 text-xs rounded-md border border-cream-400 text-ink-600 hover:border-claude-300 hover:text-claude-orange hover:bg-white transition-all duration-150"
-      >
-        {cta}
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-          <line x1="12" y1="19" x2="12" y2="5" />
-          <polyline points="5 12 12 5 19 12" />
-        </svg>
-      </Link>
-    </div>
+      </span>
+      {!compact && (
+        <span className="min-w-0">
+          <span className="block truncate text-sm font-semibold text-ink-900">{branding.brand}</span>
+          <span className="mt-0.5 block text-[10px] font-medium text-ink-500">Personal workspace</span>
+        </span>
+      )}
+    </Link>
   );
 }
 
-function Logo({ brand }: { brand: string }) {
+function NavLink({ item, pathname, compact, label }: { item: NavItem; pathname: string; compact: boolean; label: string }) {
+  const active = isRouteActive(pathname, item.href);
+  const Icon = item.icon;
   return (
-    <Link href="/dashboard" className="inline-flex items-center gap-2 px-2 py-1">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden>
-        <circle cx="12" cy="12" r="9" stroke="var(--brand-color)" strokeWidth="1.5" />
-        <path d="M5 11.5C8 9 10 9 12 11.5C14 14 16 14 19 11.5" stroke="var(--brand-color)" strokeWidth="1.5" strokeLinecap="round" />
-        <circle cx="12" cy="12" r="1.4" fill="var(--brand-color)" />
-      </svg>
-      <span className="font-serif text-lg text-ink-900">{brand}</span>
+    <Link
+      href={item.href}
+      prefetch={false}
+      aria-current={active ? 'page' : undefined}
+      title={compact ? label : undefined}
+      onClick={() => { if (!active) fireNavStart(); }}
+      className={`workbench-nav-item group relative flex h-10 items-center text-[13px] font-medium transition-colors ${compact ? 'justify-center px-2' : 'gap-3 px-3'} ${
+        active
+          ? 'bg-white text-ink-900'
+          : 'text-ink-700 hover:bg-white/45 hover:text-ink-900'
+      }`}
+    >
+      <Icon size={18} strokeWidth={active ? 1.9 : 1.65} className={active ? 'text-ink-900' : 'text-ink-700 group-hover:text-ink-900'} aria-hidden="true" />
+      {!compact && <span className="min-w-0 truncate">{label}</span>}
+    </Link>
+  );
+}
+
+function NavSection({ title, items, pathname, compact, isAdmin, translate }: {
+  title: string; items: readonly NavItem[]; pathname: string; compact: boolean; isAdmin: boolean; translate: (key: string) => string;
+}) {
+  const visible = items.filter((item) => !item.adminOnly || isAdmin);
+  if (visible.length === 0) return null;
+  return (
+    <section className="mt-6 first:mt-2">
+      {compact ? <div className="mx-2 mb-3 border-t border-ink-300/25" aria-hidden="true" /> : <div className="mb-2 px-3 text-[11px] font-normal text-ink-500">{title}</div>}
+      <div className="space-y-1">
+        {visible.map((item) => <NavLink key={item.href} item={item} pathname={pathname} compact={compact} label={item.label ?? translate(item.key)} />)}
+      </div>
+    </section>
+  );
+}
+
+function BalanceRow({ credits, compact }: { credits: number | null; compact: boolean }) {
+  const low = credits !== null && credits < 200;
+  return (
+    <Link
+      href="/settings/billing"
+      className={`flex min-h-10 items-center rounded-full bg-white/80 text-ink-600 shadow-soft hover:bg-white hover:text-ink-900 ${compact ? 'justify-center px-2' : 'gap-2.5 px-3'}`}
+      title={compact ? `余额 ${credits?.toLocaleString() ?? '--'}` : undefined}
+    >
+      <CircleDollarSign size={16} className={low ? 'text-amber-700' : 'text-ink-700'} aria-hidden="true" />
+      {!compact && (
+        <>
+          <span className="text-xs text-ink-500">积分余额</span>
+          <span className={`ml-auto text-xs font-semibold tabular-nums ${low ? 'text-amber-700' : 'text-ink-800'}`}>{credits === null ? '--' : credits.toLocaleString()}</span>
+        </>
+      )}
     </Link>
   );
 }
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
-  const pathname = usePathname();
+  const pathname = usePathname() ?? '/';
   const t = useTranslations('nav');
-  const tCommon = useTranslations('common');
-  const branding = useThemeBranding();
-  // credits 改为全局 store 拉取 —— 聊天 'done' 后由 balance-store.refetch() 自动同步
-  const credits = useBalanceStore((s) => s.credits);
-  const changedKey = useBalanceStore((s) => s.changedKey);
-  const setStoreCredits = useBalanceStore((s) => s.setCredits);
-  const resetStore = useBalanceStore((s) => s.reset);
+  const credits = useBalanceStore((state) => state.credits);
+  const setStoreCredits = useBalanceStore((state) => state.setCredits);
+  const resetStore = useBalanceStore((state) => state.reset);
   const [email, setEmail] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [desktopCollapsed, setDesktopCollapsed] = useState(false);
+  const [isDesktop, setIsDesktop] = useState<boolean | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [identityLoadError, setIdentityLoadError] = useState(false);
+  const [balanceLoadError, setBalanceLoadError] = useState(false);
+  const [shellLoadRevision, setShellLoadRevision] = useState(0);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const mobileNavRef = useRef<HTMLElement>(null);
+  const navScrollRef = useRef<HTMLElement>(null);
 
-  // 路由切换时自动收起移动端抽屉
-  useEffect(() => { setMobileOpen(false); }, [pathname]);
-
-  // 全局预热:挂载后 idle 阶段把所有侧栏路由并发预编译,后续点击秒进
   useEffect(() => {
-    const allHrefs = NAV_SECTIONS.flatMap((s) => s.items.map((i) => i.href));
-    const ric =
-      (window as any).requestIdleCallback ??
-      ((cb: () => void) => window.setTimeout(cb, 800));
-    const handle = ric(() => {
-      // stagger 80ms/项,避免一口气压垮 dev webpack
-      allHrefs.forEach((href, i) => {
-        window.setTimeout(() => router.prefetch(href), i * 80);
+    setMobileOpen(false);
+    if (MORE_NAV.some((item) => isRouteActive(pathname, item.href))) setMoreOpen(true);
+    if (pathname.startsWith('/settings') || pathname.startsWith('/admin') || pathname === '/eval' || pathname === '/api-docs') setSettingsOpen(true);
+  }, [pathname]);
+
+  useEffect(() => {
+    try { setDesktopCollapsed(window.localStorage.getItem('neptune.shell.collapsed') === '1'); } catch {}
+  }, []);
+
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 1024px)');
+    const syncViewport = () => {
+      setIsDesktop(media.matches);
+      if (media.matches) setMobileOpen(false);
+    };
+    syncViewport();
+    media.addEventListener('change', syncViewport);
+    return () => media.removeEventListener('change', syncViewport);
+  }, []);
+
+  useEffect(() => {
+    if (!mobileOpen || isDesktop) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    let secondFocusFrame = 0;
+    const firstFocusFrame = window.requestAnimationFrame(() => {
+      secondFocusFrame = window.requestAnimationFrame(() => {
+        closeButtonRef.current?.focus({ preventScroll: true });
       });
     });
-    return () => {
-      const cancel = (window as any).cancelIdleCallback ?? window.clearTimeout;
-      try { cancel(handle); } catch {}
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const focusable = Array.from(
+        mobileNavRef.current?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      ).filter((element) => element.getClientRects().length > 0);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
-  }, [router]);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.cancelAnimationFrame(firstFocusFrame);
+      if (secondFocusFrame) window.cancelAnimationFrame(secondFocusFrame);
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', onKeyDown);
+      if (menuButtonRef.current?.getClientRects().length) {
+        menuButtonRef.current.focus();
+      } else {
+        mobileNavRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
+      }
+    };
+  }, [mobileOpen, isDesktop]);
 
   useEffect(() => {
-    if (!getToken()) {
-      router.push('/login');
-      return;
-    }
-    Promise.all([api.me(), api.balance()])
-      .then(([me, bal]) => {
+    if (!getToken()) { router.push('/login'); return; }
+    setIdentityLoadError(false);
+    setBalanceLoadError(false);
+    return startShellBootstrap({
+      loadIdentity: api.me,
+      loadBalance: api.balance,
+      hasCredentials: () => Boolean(getToken()),
+      onIdentity: (me) => {
         setEmail(me.email);
-        setIsAdmin(!!me.isAdmin);
-        setStoreCredits(bal.credits);
-      })
-      .catch(() => {
-        setToken(null);
-        router.push('/login');
-      });
-  }, [router, setStoreCredits]);
+        setIsAdmin(Boolean(me.isAdmin));
+      },
+      onBalance: (balance) => setStoreCredits(balance.credits),
+      onIdentityError: () => setIdentityLoadError(true),
+      onBalanceError: () => setBalanceLoadError(true),
+      onSignedOut: () => router.push('/login'),
+    });
+  }, [router, setStoreCredits, shellLoadRevision]);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      const nav = navScrollRef.current;
+      const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+      if (!nav || !active) return;
+      const navRect = nav.getBoundingClientRect();
+      const activeRect = active.getBoundingClientRect();
+      if (activeRect.top < navRect.top + 8) nav.scrollTop -= navRect.top + 8 - activeRect.top;
+      else if (activeRect.bottom > navRect.bottom - 8) nav.scrollTop += activeRect.bottom - navRect.bottom + 8;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isAdmin, moreOpen, pathname, settingsOpen]);
+
+  const toggleDesktop = () => {
+    setDesktopCollapsed((current) => {
+      const next = !current;
+      try { window.localStorage.setItem('neptune.shell.collapsed', next ? '1' : '0'); } catch {}
+      return next;
+    });
+  };
+  const compact = isDesktop === true && desktopCollapsed;
+  const shellLoadError = identityLoadError ? '账户信息读取失败' : balanceLoadError ? '余额读取失败' : null;
+  const currentNav = [...CORE_NAV, ...BUILD_NAV, ...OPERATE_NAV, ...MORE_NAV, ...SETTINGS_NAV, ...ADMIN_NAV]
+    .sort((a, b) => b.href.length - a.href.length)
+    .find((item) => isRouteActive(pathname, item.href));
+  const CurrentIcon = currentNav?.icon ?? LayoutGrid;
+  const currentLabel = currentNav ? currentNav.label ?? t(currentNav.key) : '工作空间';
 
   return (
-    <div className="flex h-dvh min-h-0 overflow-hidden bg-cream-100">
-      {/* 移动端顶栏（lg 以下显示） */}
-      <header className="lg:hidden fixed top-0 inset-x-0 z-30 h-14 flex items-center justify-between px-4 bg-cream-200/95 backdrop-blur border-b border-cream-400/60">
-        <button
-          onClick={() => setMobileOpen(true)}
-          aria-label="打开菜单"
-          aria-expanded={mobileOpen}
-          className="p-2 -ml-2 rounded-md hover:bg-cream-300/60 text-ink-700"
-        >
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
+    <div className="workbench-frame">
+    <div className="workbench-shell">
+      <header className="fixed inset-x-0 top-0 z-30 flex h-14 items-center justify-between bg-[var(--shell)] px-3 lg:hidden">
+        <button ref={menuButtonRef} type="button" onClick={() => setMobileOpen(true)} aria-label="打开导航" aria-expanded={mobileOpen} className="inline-flex h-10 w-10 items-center justify-center rounded-md text-ink-600 hover:bg-cream-200">
+          <Menu size={20} aria-hidden="true" />
         </button>
-        <Logo brand={branding.brand} />
-        <NotificationBell />
+        <Brand />
+        <div className="flex shrink-0 items-center"><ThemeToggle compact />{isDesktop === false && <NotificationBell />}</div>
       </header>
 
-      {/* 移动端抽屉遮罩 */}
-      {mobileOpen && (
-        <div className="lg:hidden fixed inset-0 z-40 bg-ink-900/40" onClick={() => setMobileOpen(false)} aria-hidden />
-      )}
+      {mobileOpen && <button type="button" tabIndex={-1} aria-label="关闭导航" className="fixed inset-0 z-40 cursor-default bg-scrim/40 backdrop-blur-[1px] lg:hidden" onClick={() => setMobileOpen(false)} />}
 
       <aside
-        className={`z-50 flex min-h-0 w-64 shrink-0 flex-col border-r border-cream-400/60 bg-cream-200/70
-          max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:shadow-xl max-lg:transition-transform max-lg:duration-200
-          ${mobileOpen ? 'max-lg:translate-x-0' : 'max-lg:-translate-x-full'}`}
+        ref={mobileNavRef}
+        aria-label="主导航"
+        className={`workbench-sidebar fixed inset-y-0 left-0 z-50 grid w-[268px] min-h-0 shrink-0 grid-rows-[76px_auto_minmax(0,1fr)_auto] overflow-hidden transition-[width,transform,visibility] duration-200 lg:static lg:visible lg:pointer-events-auto ${compact ? 'lg:w-[80px]' : 'lg:w-[244px]'} ${mobileOpen ? 'translate-x-0 visible pointer-events-auto shadow-card' : '-translate-x-full invisible pointer-events-none lg:translate-x-0 lg:shadow-none'}`}
       >
-        {/* 侧栏头部 Logo/通知/主题/语言 已按需移除；仅移动端抽屉保留一个关闭按钮 */}
-        <div className="lg:hidden px-4 pt-3 flex justify-end shrink-0">
-          <button
-            onClick={() => setMobileOpen(false)}
-            aria-label="关闭菜单"
-            className="p-1.5 -mr-1 rounded-md hover:bg-cream-300/60 text-ink-600 text-lg leading-none"
-          >
-            ×
-          </button>
-        </div>
-        <nav className="min-h-0 flex-1 overflow-y-auto px-3 pt-4">
-          {NAV_SECTIONS.filter((sec) => sec.section !== 'secAdmin' || isAdmin).map((sec, si) => (
-            <div key={sec.section} className={si === 0 ? '' : 'mt-4'}>
-              <div className="px-3 pb-1 text-[10px] font-medium uppercase tracking-wider text-ink-400/80">
-                {t(sec.section)}
-              </div>
-              <div className="space-y-0.5">
-                {sec.items.filter((item) => !item.adminOnly || isAdmin).map((item) => {
-                  // 精确匹配,避免 /settings 系列彼此误高亮;/workflows vs /workflow-engine 也要区分
-                  const active = pathname === item.href || pathname?.startsWith(item.href + '/');
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      prefetch
-                      aria-current={active ? 'page' : undefined}
-                      onMouseEnter={() => { if (!active) router.prefetch(item.href); }}
-                      onFocus={() => { if (!active) router.prefetch(item.href); }}
-                      onClick={() => { if (!active) fireNavStart(); }}
-                      className={`group relative flex items-center px-3 py-2 rounded-lg text-sm transition-all duration-150 ${
-                        active
-                          ? 'bg-white text-ink-900 shadow-soft font-medium'
-                          : 'text-ink-600 hover:bg-cream-300/50 hover:text-ink-900 hover:translate-x-[1px]'
-                      }`}
-                    >
-                      {/* 活动指示:橙色圆点条 */}
-                      {active && (
-                        <span
-                          className="absolute left-1 top-1/2 -translate-y-1/2 w-1 h-4 rounded-full bg-claude-orange"
-                          aria-hidden
-                        />
-                      )}
-                      {/* 非活动:hover 时显示左侧细条引导 */}
-                      {!active && (
-                        <span
-                          className="absolute left-1 top-1/2 -translate-y-1/2 w-0.5 h-3 rounded-full bg-claude-orange/0 group-hover:bg-claude-orange/50 transition-colors"
-                          aria-hidden
-                        />
-                      )}
-                      <span className="ml-[14px]">{t(item.key)}</span>
-                    </Link>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </nav>
-        <BalancePill credits={credits} changedKey={changedKey} label={tCommon('balance')} cta={tCommon('credits')} />
-        <WhatsNew />
-        <div className="p-4 border-t border-cream-400/60 text-xs text-ink-500 shrink-0">
-          <div className="truncate">{email ?? '...'}</div>
-          <button
-            onClick={() => { resetStore(); setToken(null, null); router.push('/login'); }}
-            className="mt-1 text-ink-400 hover:text-ink-700"
-          >
-            ← logout
-          </button>
-          <div className="mt-3 pt-3 border-t border-cream-400/40 text-[10px] uppercase tracking-eyebrow text-ink-400/80">
-            作者 · <span className="font-serif normal-case tracking-tightish text-ink-500 text-[11px]">Leon</span>
+        <div className={`flex h-[76px] shrink-0 items-center ${compact ? 'lg:justify-center lg:px-2' : 'justify-between px-5'}`}>
+          <Brand compact={compact} />
+          <div className="flex items-center gap-1">
+            {!compact && <button type="button" onClick={toggleDesktop} aria-label="收起侧栏" className="hidden h-8 w-8 items-center justify-center rounded-full text-ink-600 hover:bg-white/60 lg:inline-flex"><PanelLeftClose size={17} aria-hidden /></button>}
+            <button ref={closeButtonRef} type="button" onClick={() => setMobileOpen(false)} aria-label="关闭导航" className="inline-flex h-9 w-9 items-center justify-center rounded-md text-ink-500 hover:bg-cream-200 hover:text-ink-900 lg:hidden">
+              <X size={18} aria-hidden="true" />
+            </button>
           </div>
         </div>
+
+        <div className="shrink-0 px-4 pt-1">
+          <button type="button" onClick={openCommandPalette} title={compact ? '搜索或运行命令' : undefined} className={`material-inset flex h-10 w-full items-center rounded-full text-ink-500 hover:bg-white/70 hover:text-ink-800 ${compact ? 'justify-center' : 'gap-2 px-3'}`}>
+            <Search size={16} aria-hidden="true" />
+            {!compact && (
+              <>
+                <span className="text-xs">搜索工作空间</span>
+                <kbd className="ml-auto inline-flex items-center gap-0.5 rounded bg-white/70 px-1.5 py-0.5 text-[10px] text-ink-500"><Command size={10} aria-hidden="true" />K</kbd>
+              </>
+            )}
+          </button>
+        </div>
+
+        <nav ref={navScrollRef} className="min-h-0 overscroll-contain overflow-y-auto px-4 pb-4 pt-2">
+          <NavSection title="工作台" items={CORE_NAV} pathname={pathname} compact={compact} isAdmin={isAdmin} translate={(key) => t(key)} />
+          <NavSection title="构建" items={BUILD_NAV} pathname={pathname} compact={compact} isAdmin={isAdmin} translate={(key) => t(key)} />
+          <NavSection title="运营" items={OPERATE_NAV} pathname={pathname} compact={compact} isAdmin={isAdmin} translate={(key) => t(key)} />
+
+          <section className="mt-4">
+            <button type="button" onClick={() => setMoreOpen((open) => !open)} aria-expanded={moreOpen} title={compact ? '更多工具' : undefined} className={`flex h-10 w-full items-center rounded-full text-[13px] font-medium text-ink-700 hover:bg-white/45 hover:text-ink-900 ${compact ? 'justify-center px-2' : 'gap-3 px-3'}`}>
+              <LayoutGrid size={18} className="text-ink-700" aria-hidden="true" />
+              {!compact && <><span>更多工具</span><ChevronDown size={15} className={`ml-auto transition-transform ${moreOpen ? 'rotate-180' : ''}`} aria-hidden="true" /></>}
+            </button>
+            {moreOpen && <div className={compact ? 'mt-1' : 'mt-1 ml-2 border-l border-cream-400 pl-2'}>{MORE_NAV.map((item) => <NavLink key={item.href} item={item} pathname={pathname} compact={compact} label={t(item.key)} />)}</div>}
+          </section>
+
+          <section className="mt-2">
+            <button type="button" onClick={() => setSettingsOpen((open) => !open)} aria-expanded={settingsOpen} title={compact ? '设置' : undefined} className={`flex h-10 w-full items-center rounded-full text-[13px] font-medium ${pathname.startsWith('/settings') || pathname.startsWith('/admin') ? 'bg-white text-ink-900 shadow-soft' : 'text-ink-700 hover:bg-white/45 hover:text-ink-900'} ${compact ? 'justify-center px-2' : 'gap-3 px-3'}`}>
+              <Settings size={18} className="text-ink-700" aria-hidden="true" />
+              {!compact && <><span>设置</span><ChevronDown size={15} className={`ml-auto transition-transform ${settingsOpen ? 'rotate-180' : ''}`} aria-hidden="true" /></>}
+            </button>
+            {settingsOpen && (
+              <div className={compact ? 'mt-1' : 'mt-1 ml-2 border-l border-cream-400 pl-2'}>
+                {SETTINGS_NAV.filter((item) => !item.adminOnly || isAdmin).map((item) => <NavLink key={item.href} item={item} pathname={pathname} compact={compact} label={item.label ?? t(item.key)} />)}
+                {isAdmin && ADMIN_NAV.map((item) => <NavLink key={item.href} item={item} pathname={pathname} compact={compact} label={t(item.key)} />)}
+              </div>
+            )}
+          </section>
+        </nav>
+
+        <div className="relative z-10 shrink-0 border-t border-white/40 bg-[var(--shell)] p-4">
+          <BalanceRow credits={credits} compact={compact} />
+          {!compact && <WhatsNew />}
+          {shellLoadError && (
+            <button
+              type="button"
+              onClick={() => setShellLoadRevision((revision) => revision + 1)}
+              className={`mt-2 flex min-h-8 w-full items-center rounded-md text-[11px] text-amber-700 hover:bg-white/60 ${compact ? 'justify-center' : 'gap-2 px-2 text-left'}`}
+              aria-label={`${shellLoadError}，重试`}
+              title={compact ? `${shellLoadError}，重试` : undefined}
+            >
+              <Activity size={13} aria-hidden="true" />
+              {!compact && <span>{shellLoadError} · 重试</span>}
+            </button>
+          )}
+          <div className={`mt-2 flex items-center rounded-md ${compact ? 'justify-center' : 'gap-2.5 px-1 py-1'}`}>
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink-900 text-[11px] font-semibold text-white">{(email?.[0] ?? 'N').toUpperCase()}</div>
+            {!compact && <div className="min-w-0 flex-1"><div className="truncate text-xs font-medium text-ink-800">{email ?? '正在连接...'}</div><div className="text-[10px] text-ink-400">工作空间成员</div></div>}
+            {!compact && (
+              <button type="button" onClick={() => { resetStore(); setToken(null, null); router.push('/login'); }} className="inline-flex h-8 w-8 items-center justify-center rounded-md text-ink-400 hover:bg-cream-200 hover:text-ink-800" title="退出登录" aria-label="退出登录"><LogOut size={15} aria-hidden="true" /></button>
+            )}
+          </div>
+          <button type="button" onClick={toggleDesktop} className={`mt-1 hidden h-8 w-full items-center rounded-md text-xs text-ink-400 hover:bg-cream-200 hover:text-ink-700 lg:flex ${compact ? 'justify-center' : 'gap-2 px-2'}`} title={compact ? '展开侧栏' : '收起侧栏'}>
+            {compact ? <PanelLeftOpen size={16} aria-hidden="true" /> : <PanelLeftClose size={16} aria-hidden="true" />}{!compact && <span>收起侧栏</span>}
+          </button>
+        </div>
       </aside>
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto pt-14 lg:pt-0">{children}</div>
+
+      <div className="workbench-main">
+        <div className="workbench-topbar flex shrink-0 items-center justify-between gap-3 px-5 sm:px-7">
+          <div className="flex min-w-0 items-center gap-2 text-xs">
+            <Link href="/workstation" className="hidden shrink-0 text-ink-500 hover:text-ink-900 sm:inline">工作空间</Link>
+            <ChevronRight size={13} className="hidden shrink-0 text-ink-300 sm:block" aria-hidden />
+            <CurrentIcon size={16} className="shrink-0 text-ink-700" aria-hidden />
+            <span className="truncate font-medium text-ink-800">{currentLabel}</span>
+          </div>
+          <div className="hidden shrink-0 items-center gap-2 lg:flex"><ThemeToggle /><span className="rounded-full bg-cream-100 px-3 py-1.5 text-[10px] text-ink-500">个人工作空间</span>{isDesktop === true && <NotificationBell />}</div>
+        </div>
+        <div className="app-content">{children}</div>
+      </div>
       <CommandPalette />
       <RouteProgress />
+    </div>
     </div>
   );
 }

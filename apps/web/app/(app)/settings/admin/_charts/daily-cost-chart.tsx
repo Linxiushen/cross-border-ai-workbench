@@ -32,21 +32,21 @@ export function DailyCostChart({ series }: { series: DailyCostSeriesPoint[] }) {
         opus: s.actualUsd.opus,
         baseline: s.baselineOpusUsd,
       }))}>
-        <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-        <XAxis dataKey="day" tick={{ fontSize: 12 }} />
-        <YAxis tickFormatter={(v) => `$${v.toFixed(2)}`} tick={{ fontSize: 12 }} />
-        <Tooltip formatter={(v: any) => (typeof v === 'number' ? `$${v.toFixed(4)}` : String(v))} />
+        <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--border))" />
+        <XAxis dataKey="day" tick={{ fontSize: 12, fill: 'rgb(var(--fg-muted))' }} />
+        <YAxis tickFormatter={(v) => `$${v.toFixed(2)}`} tick={{ fontSize: 12, fill: 'rgb(var(--fg-muted))' }} />
+        <Tooltip contentStyle={{ background: 'rgb(var(--bg-elev))', color: 'rgb(var(--fg))', border: '1px solid rgb(var(--border))' }} formatter={(v: any) => (typeof v === 'number' ? `$${v.toFixed(4)}` : String(v))} />
         <Legend />
         <Area type="monotone" dataKey="haiku" stackId="1" stroke={TIER_COLORS.haiku} fill={TIER_COLORS.haiku} fillOpacity={0.6} />
         <Area type="monotone" dataKey="sonnet" stackId="1" stroke={TIER_COLORS.sonnet} fill={TIER_COLORS.sonnet} fillOpacity={0.6} />
         <Area type="monotone" dataKey="opus" stackId="1" stroke={TIER_COLORS.opus} fill={TIER_COLORS.opus} fillOpacity={0.6} />
-        <Line type="monotone" dataKey="baseline" stroke="#6b7280" strokeDasharray="4 4" dot={false} name="若全 Opus" />
+        <Line type="monotone" dataKey="baseline" stroke="rgb(var(--fg-muted))" strokeDasharray="4 4" dot={false} name="若全 Opus" />
         {series.length > 7 && (
           <Brush
             dataKey="day"
             height={28}
-            stroke="#3b82f6"
-            fill="#dbeafe"
+            stroke="var(--chart-1)"
+            fill="var(--canvas-bg)"
             travellerWidth={8}
             // 初始只显示最后 14 天，剩余可拖动放大
             startIndex={Math.max(0, series.length - 14)}
